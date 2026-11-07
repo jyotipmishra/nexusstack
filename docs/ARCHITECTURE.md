@@ -29,7 +29,9 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Coverage gate, fuzzing and mutation testing | Built and run locally |
 | CI | Runs on every pull request, on `main` and nightly, and passes on Linux x86_64. arm64 tests aren't running yet |
 | Release workflow | Written, but hasn't run. A version tag runs the full pipeline, then publishes the image |
-| **Not started in M0** | Blob store, event bus and outbox, scheduler, container driver, snapshots, telemetry, supervisor, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
+| Event bus and outbox | Built, and running in the server. Only `testcloud` publishes events so far, because no AWS service needs them yet |
+| Supervisor | Built, and it runs the event bus. Readiness reports a task that keeps failing. It covers background tasks only: a service whose requests keep panicking isn't marked degraded yet |
+| **Not started in M0** | Blob store, scheduler, container driver, snapshots, telemetry, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
 
 **Measured on the development machine (x86_64 Mac):**
 
@@ -39,6 +41,8 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Send, receive and delete at service level | About 552 µs (about 1,800 per second) | No target yet |
 | Idle memory in Docker | About 10 MB, with one service | Under 150 MB |
 | Image size | 17 MB | No target |
+| Event delivery with one publisher pausing 200 µs between writes | Kept up, at about 1,500 events per second | No target yet |
+| Event delivery with one publisher in a tight loop | A backlog builds during the burst (about 9,600 writes per second, 500 delivered per second). It then clears at about 14,000 per second | No target yet |
 
 These are single runs with one service, so they're encouraging but not a verdict. The first spike's question about pure-Go SQLite is answered well enough to continue, though performance under concurrent load and with HTTP overhead hasn't been measured. The Lambda spike hasn't been run.
 

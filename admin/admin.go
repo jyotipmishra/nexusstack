@@ -10,14 +10,14 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel"
 )
 
-// New returns the admin API for a set of services.
-func New(services []kernel.Service) http.Handler {
+// New returns the admin API. degraded names the background tasks that keep failing.
+func New(services []kernel.Service, degraded func() []string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		write(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 	mux.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
-		failing := []string{}
+		failing := append([]string{}, degraded()...)
 		for _, s := range services {
 			if err := s.Health(r.Context()); err != nil {
 				failing = append(failing, s.Descriptor().Name)

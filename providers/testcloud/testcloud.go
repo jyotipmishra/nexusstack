@@ -7,17 +7,26 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 )
 
 const pathPrefix = "/testcloud/kv/"
 
-var migrations = []string{`CREATE TABLE kv (project TEXT, zone TEXT, key TEXT, value BLOB, PRIMARY KEY (project, zone, key))`}
+const putEvent = "testcloud.kv.put"
+
+var migrations = []string{
+	`CREATE TABLE kv (project TEXT, zone TEXT, key TEXT, value BLOB, PRIMARY KEY (project, zone, key))`,
+	events.Migration,
+	`CREATE TABLE kv_audit (key TEXT)`,
+}
 
 // Provider is the fake cloud.
 type Provider struct{ kv *KV }
@@ -54,8 +63,13 @@ func (p *Provider) WriteError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"reason": err.Error()}})
 }
 
-// KV is a key-value service built on the shared kernel.
-type KV struct{ db *sql.DB }
+// KV is a key-value service built on the shared kernel. Each write publishes an event, and
+// its own subscriber records it, which exercises the event bus through the real server.
+type KV struct {
+	db    *sql.DB
+	bus   *events.Bus
+	clock clock.Clock
+}
 
 // Descriptor describes the service.
 func (s *KV) Descriptor() kernel.ServiceDescriptor {
@@ -68,8 +82,13 @@ func (s *KV) Start(ctx context.Context, k kernel.Kernel) error {
 	if err != nil {
 		return err
 	}
-	s.db = db
-	return store.Migrate(ctx, db, migrations)
+	s.db, s.bus, s.clock = db, k.Events, k.Clock
+	if err := store.Migrate(ctx, db, migrations); err != nil {
+		return err
+	}
+	k.Events.Register(db)
+	k.Events.Subscribe("testcloud-kv-audit", putEvent, s.audit)
+	return nil
 }
 
 // Stop has nothing to release.
@@ -78,20 +97,40 @@ func (s *KV) Stop(context.Context) error { return nil }
 // Health checks the database.
 func (s *KV) Health(ctx context.Context) error { return s.db.PingContext(ctx) }
 
+func (s *KV) audit(ctx context.Context, ev events.Event) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO kv_audit VALUES (?)`, ev.Subject)
+	return err
+}
+
 func (s *KV) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	scope := kernel.PrincipalFrom(r.Context()).Scope
 	key := strings.TrimPrefix(r.URL.Path, pathPrefix)
-	switch r.Method {
-	case http.MethodPut:
+	switch {
+	case r.Method == http.MethodPut:
 		value, _ := io.ReadAll(r.Body)
-		_, err := s.db.ExecContext(r.Context(),
-			`INSERT INTO kv VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value`,
-			scope.Get("project"), scope.Get("zone"), key, value)
+		err := store.InTx(r.Context(), s.db, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(r.Context(),
+				`INSERT INTO kv VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET value = excluded.value`,
+				scope.Get("project"), scope.Get("zone"), key, value)
+			if err != nil {
+				return err
+			}
+			return events.Append(r.Context(), tx, events.New("testcloud/kv", putEvent, key, value, s.clock.Now()))
+		})
 		if err != nil {
 			http.Error(w, "write failed", http.StatusInternalServerError)
 			return
 		}
+		s.bus.Notify()
 		w.WriteHeader(http.StatusNoContent)
+	case r.URL.Query().Has("audit"):
+		var n int
+		err := s.db.QueryRowContext(r.Context(), `SELECT COUNT(*) FROM kv_audit WHERE key = ?`, key).Scan(&n)
+		if err != nil {
+			http.Error(w, "read failed", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(w, n)
 	default:
 		var value []byte
 		err := s.db.QueryRowContext(r.Context(), `SELECT value FROM kv WHERE project = ? AND zone = ? AND key = ?`,

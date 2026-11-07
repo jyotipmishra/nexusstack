@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jyotipmishra/nexusstack/internal/server"
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 )
 
@@ -82,6 +84,29 @@ func TestWorksThroughTheRealServer(t *testing.T) {
 	}
 }
 
+// TestWriteTriggersItsEventThroughTheRealServer checks that an event published by a service
+// reaches its subscriber through the server's own bus and supervisor, in a cloud that
+// isn't AWS.
+func TestWriteTriggersItsEventThroughTheRealServer(t *testing.T) {
+	base, stop := startInstance(t)
+	defer stop()
+	defer http.DefaultClient.CloseIdleConnections()
+	if resp, _ := do(t, "PUT", base+pathPrefix+"k", "proj.zone", "v"); resp.StatusCode != 204 {
+		t.Fatalf("put: %d", resp.StatusCode)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, body := do(t, "GET", base+pathPrefix+"k?audit", "proj.zone", "")
+		if body == "1" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the event never arrived: audit count %q", body)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestProviderBasics(t *testing.T) {
 	p := New()
 	if p.Name() != "testcloud" || len(p.Services()) != 1 {
@@ -113,9 +138,25 @@ func TestStartAndWriteFailures(t *testing.T) {
 		t.Fatal("expected a start failure")
 	}
 
+	// Data from a newer version must be refused.
+	newer := store.New(t.TempDir(), store.Normal)
+	defer newer.Close()
+	newerDB, err := newer.Open("testcloud-kv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newerDB.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.Start(context.Background(), kernel.Kernel{Store: newer}); err == nil {
+		t.Fatal("expected a migration failure")
+	}
+
 	m := store.New(t.TempDir(), store.Normal)
 	defer m.Close()
-	if err := kv.Start(context.Background(), kernel.Kernel{Store: m}); err != nil {
+	fake := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	bus := events.NewBus(events.DefaultOptions(fake))
+	if err := kv.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Events: bus}); err != nil {
 		t.Fatal(err)
 	}
 	if err := kv.Health(context.Background()); err != nil {
@@ -132,6 +173,15 @@ func TestStartAndWriteFailures(t *testing.T) {
 	kv.ServeHTTP(w, r)
 	if w.code != http.StatusInternalServerError {
 		t.Fatalf("status = %d", w.code)
+	}
+	if _, err := kv.db.Exec("DROP TABLE kv_audit"); err != nil {
+		t.Fatal(err)
+	}
+	w = &recorder{header: http.Header{}}
+	r, _ = http.NewRequest("GET", pathPrefix+"a?audit", nil)
+	kv.ServeHTTP(w, r)
+	if w.code != http.StatusInternalServerError {
+		t.Fatalf("audit status = %d", w.code)
 	}
 }
 

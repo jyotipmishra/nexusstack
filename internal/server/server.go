@@ -13,7 +13,9 @@ import (
 	"github.com/jyotipmishra/nexusstack/ingress"
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
+	"github.com/jyotipmishra/nexusstack/kernel/supervisor"
 )
 
 const (
@@ -45,7 +47,8 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	for _, p := range cfg.Providers {
 		services = append(services, p.Services()...)
 	}
-	k := kernel.Kernel{Store: stores, Clock: cfg.Clock}
+	bus := events.NewBus(events.DefaultOptions(cfg.Clock))
+	k := kernel.Kernel{Store: stores, Clock: cfg.Clock, Events: bus}
 	for i, s := range services {
 		if startErr := s.Start(ctx, k); startErr != nil {
 			return errors.Join(fmt.Errorf("start %s: %w", s.Descriptor().Name, startErr), stopAll(services[:i]))
@@ -63,7 +66,16 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	}
 
 	dataSrv := &http.Server{Handler: ingress.New(cfg.Providers, maxBodyBytes), ReadHeaderTimeout: readHeaderLimit}
-	adminSrv := &http.Server{Handler: admin.New(services), ReadHeaderTimeout: readHeaderLimit}
+	sup := supervisor.New(supervisor.DefaultOptions(cfg.Clock))
+	sup.Add(supervisor.Task{Name: "event-dispatcher", Run: bus.Run})
+	adminSrv := &http.Server{Handler: admin.New(services, sup.Degraded), ReadHeaderTimeout: readHeaderLimit}
+	// Background work outlives the HTTP servers, so requests in flight can still publish.
+	supCtx, stopSup := context.WithCancel(context.WithoutCancel(ctx))
+	supDone := make(chan struct{})
+	go func() {
+		sup.Run(supCtx)
+		close(supDone)
+	}()
 	failed := make(chan error, 2)
 	go func() { failed <- dataSrv.Serve(dataLn) }()
 	go func() { failed <- adminSrv.Serve(adminLn) }()
@@ -77,7 +89,10 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	}
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
-	return errors.Join(serveErr, dataSrv.Shutdown(shutdown), adminSrv.Shutdown(shutdown))
+	err = errors.Join(serveErr, dataSrv.Shutdown(shutdown), adminSrv.Shutdown(shutdown))
+	stopSup()
+	<-supDone
+	return err
 }
 
 func stopAll(services []kernel.Service) error {
