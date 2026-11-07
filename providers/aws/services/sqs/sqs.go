@@ -10,6 +10,7 @@ import (
 	"crypto/md5" //nolint:gosec // SQS's API specifies MD5 for body checksums.
 	"crypto/rand"
 	"database/sql"
+	_ "embed" // For conformance.json.
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -79,18 +80,12 @@ ALTER TABLE messages ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 922337203685
 CREATE INDEX messages_expiry ON messages (expires_at);
 `}
 
-// implemented lists the operations with real behavior. Every other operation
-// answers with a "not implemented" error from gen.Unimplemented.
-var implemented = map[string]kernel.Level{
-	"CreateQueue":    kernel.LevelPartial,
-	"DeleteMessage":  kernel.LevelPartial,
-	"DeleteQueue":    kernel.LevelPartial,
-	"GetQueueUrl":    kernel.LevelPartial,
-	"ListQueues":     kernel.LevelPartial,
-	"PurgeQueue":     kernel.LevelPartial,
-	"ReceiveMessage": kernel.LevelPartial,
-	"SendMessage":    kernel.LevelPartial,
-}
+//go:embed conformance.json
+var conformanceJSON []byte
+
+// implemented holds the operations declared in conformance.json. Every other operation answers
+// with a "not implemented" error from gen.Unimplemented. CI checks the file against this code.
+var implemented = kernel.MustLevels(conformanceJSON)
 
 // Service is the SQS service.
 type Service struct {

@@ -1,4 +1,5 @@
 cov/
+.claude/
 testdata/rapid/
 *.test
 *.out

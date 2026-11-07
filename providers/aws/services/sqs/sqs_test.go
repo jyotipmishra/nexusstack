@@ -518,6 +518,16 @@ func TestQueueURLKeepsHTTPSUnderTLS(t *testing.T) {
 	}
 }
 
+func TestMigrationsAreAppendOnly(t *testing.T) {
+	lock, err := os.ReadFile("testdata/migrations.sum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CheckMigrationLock(string(lock), migrations); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestHealthAndStop(t *testing.T) {
 	e := newEnv(t)
 	if err := e.s.Health(context.Background()); err != nil {

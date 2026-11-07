@@ -194,6 +194,7 @@ The pipeline runs in [ci.yml](../.github/workflows/ci.yml) and [release.yml](../
 - **No merge queue,** which needs a GitHub organization.
 - **Mutation testing covers whole packages,** rather than only changed lines, on every run. That's still fast enough.
 - **Performance checks catch large regressions only.** Shared CI machines vary too much to detect a 10% change reliably, so the floors in `test/perf` are set well below measured results. Memory isn't checked yet.
+- **Some feature gates aren't active yet.** Dashboard screens and Lambda runtimes have no gate, because neither exists in the backend yet. The kernel gate requires a mutation entry for each package, on top of `testcloud`. Checking that a test calls an operation looks only at direct calls, and can't judge how good the test is. That's still a job for review.
 - **Linux x86_64 only.** arm64 and macOS tests aren't running yet, although the image does build for arm64.
 
 ## 6. Adding a new feature
@@ -204,11 +205,11 @@ The process is automated so that doing it correctly is the easy path.
 nexus-dev new operation sqs ChangeMessageVisibility
 ```
 
-This creates the handler, its test file, and an SDK test and coverage entry, starting at level `none`. Until someone implements it, the operation returns a clear "not implemented" error.
+This creates a handler and its test, in `op_change_message_visibility.go` and its test file, leaving the operation at level `none`. Until someone implements it, the operation returns a clear "not implemented" error. When it has real behavior, declare it in the service's `conformance.json`, naming the tests that prove it, then run `nexus-dev coverage`.
 
 ### Requirements enforced by CI
 
-A pull request fails if any of these are missing:
+`nexus-dev check` reads the source code rather than trusting declarations. For example, a declared operation fails if its handler only returns "not implemented", a handler with no declaration fails, and a named test must actually call the operation. A pull request fails if any of these are missing:
 
 | When you add | CI requires |
 |---|---|
@@ -220,7 +221,7 @@ A pull request fails if any of these are missing:
 | A dashboard screen | A route registry entry, which automatically adds axe, both-theme and script-injection tests |
 | A Lambda runtime | A runtime profile, which automatically adds it to the matrix |
 | A kernel change | Passing tests in `testcloud`, the fake provider, proving nothing became AWS-only |
-| A state format change | A migration, with an upgrade test using data from the previous release |
+| A state format change | A migration, a lock file that rejects edits to released migrations, and an upgrade test using data from the previous release |
 
 ### Requirements enforced in review
 

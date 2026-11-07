@@ -6,13 +6,16 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 
 	_ "modernc.org/sqlite" // Registers the pure-Go SQLite driver.
@@ -119,4 +122,33 @@ func Migrate(ctx context.Context, db *sql.DB, migrations []string) error {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations)))
 		return err
 	})
+}
+
+// MigrationSums returns one hash per migration, the contents of a migration lock file.
+func MigrationSums(migrations []string) string {
+	var b strings.Builder
+	for _, m := range migrations {
+		sum := sha256.Sum256([]byte(m))
+		b.WriteString(hex.EncodeToString(sum[:]) + "\n")
+	}
+	return b.String()
+}
+
+// CheckMigrationLock fails if a migration that was already released has changed. Existing users'
+// data has been through the old version, so a change must be a new migration instead.
+func CheckMigrationLock(lock string, migrations []string) error {
+	want := strings.Fields(lock)
+	got := strings.Fields(MigrationSums(migrations))
+	for i, sum := range want {
+		if i >= len(got) {
+			return fmt.Errorf("migration %d was removed: released migrations must stay", i+1)
+		}
+		if got[i] != sum {
+			return fmt.Errorf("migration %d has changed: add a new migration instead of editing one that's been released", i+1)
+		}
+	}
+	if len(got) > len(want) {
+		return fmt.Errorf("the lock file is missing migration %d: add this line to it: %s", len(want)+1, got[len(want)])
+	}
+	return nil
 }
