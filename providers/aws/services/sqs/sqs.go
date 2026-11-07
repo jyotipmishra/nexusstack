@@ -148,10 +148,14 @@ func (s *Service) Stop(context.Context) error { return nil }
 // Health reports whether the database is reachable.
 func (s *Service) Health(ctx context.Context) error { return s.db.PingContext(ctx) }
 
-type hostKey struct{}
+type baseURLKey struct{}
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx := context.WithValue(r.Context(), hostKey{}, r.Host)
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https" // A queue URL must not send a client back to plain HTTP.
+	}
+	ctx := context.WithValue(r.Context(), baseURLKey{}, scheme+"://"+r.Host)
 	awsjson.Serve(w, r.WithContext(ctx), gen.TargetPrefix, s.ops)
 }
 
@@ -161,9 +165,9 @@ func scope(ctx context.Context) (account, region string) {
 }
 
 func queueURL(ctx context.Context, name string) string {
-	host, _ := ctx.Value(hostKey{}).(string)
+	base, _ := ctx.Value(baseURLKey{}).(string)
 	account, _ := scope(ctx)
-	return "http://" + host + "/" + account + "/" + name
+	return base + "/" + account + "/" + name
 }
 
 func (s *Service) nowMillis() int64 { return s.clock.Now().UnixMilli() }

@@ -20,10 +20,11 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 |---|---|
 | Provider and service contracts, clock, per-service SQLite store, migrations | Built |
 | Ingress with Host and Origin checks, body limit and panic containment | Built |
-| Admin API | Health and readiness only; no token auth yet, because there's nothing sensitive on it |
+| Admin API | Health and readiness need no token. `/api/v1/status` requires a token kept in a private file, compared in constant time. Runs on plain HTTP, so it must stay on loopback |
 | Code generator for the AWS JSON protocol | Built, covering all 23 SQS operations |
 | SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes. Long polling and message expiry work |
-| AWS provider | Reads the SigV4 credential scope, but doesn't verify signatures yet |
+| AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. Presigned URLs and streaming signatures aren't supported yet |
+| Local CA and TLS | Built. `NEXUS_TLS=on` serves cloud APIs over HTTPS and HTTP/2, using a per-install CA limited to local names. It's off by default |
 | Fake second provider (`testcloud`) | Built, and runs through the real server |
 | Docker image and Core mode Compose file | Built and tested locally |
 | Coverage gate, fuzzing and mutation testing | Built and run locally |
@@ -34,7 +35,7 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Scheduler | Built, and it runs in the server. SQS uses it to remove expired messages |
 | Blob store | Built, and available to services. Nothing uses it until S3 arrives in M1. Unreferenced blobs are removed only when a caller runs its garbage collection, which nothing does yet |
 | Performance floors | Built, and run in CI. They catch large regressions only, because CI machines vary |
-| **Not started in M0** | Container driver, snapshots, telemetry, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
+| **Not started in M0** | Container driver, snapshots, telemetry, `nexus-dev` scaffolding, the CLI's other commands, CI feature gates |
 
 **Measured on the development machine (x86_64 Mac):**
 
@@ -459,12 +460,22 @@ Live parity is limited to a dedicated account, and those credentials exist only 
 | **Malicious snapshot files** | Manifest and hash checks; safe extraction; signature checks for team snapshots |
 | **Compromised release or dependency** | Signed releases, SBOM, build provenance, pinned image digests, `govulncheck` in CI |
 
+### Signature checks
+
+Signatures are off by default, because a local tool needs to work with dummy credentials. Setting `NEXUS_AWS_CREDENTIALS` makes every request prove it holds a listed secret key, which suits shared instances and catches clients signing incorrectly. In that mode:
+
+- The signature must cover `host`, `x-amz-date` and every other `x-amz-*` header, so `X-Amz-Target` can't be changed without invalidating it.
+- The body must match its declared hash, and requests more than 15 minutes old or ahead are rejected, as on AWS.
+- Verification is tested against the official AWS signer with random requests, and against two independent clients: the Go SDK and the AWS CLI.
+
+This isn't emulated IAM. It proves who is calling, not what they're allowed to do.
+
 ### Secure defaults
 
 | Setting | Default |
 |---|---|
 | Listen address | Loopback only |
-| Admin API | Token required, created at install with `0600` permissions |
+| Admin API | Token required for everything except health checks, created at first start with `0600` permissions. A file other users can read is refused |
 | Dashboard login | One-time URL from `nexus ui` |
 | Telemetry to any outside service | Off; no account required |
 | Privileged containers | Refused unless `--allow-privileged` is set |

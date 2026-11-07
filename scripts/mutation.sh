@@ -1,14 +1,15 @@
 #!/bin/sh
-# Usage: mutation.sh <minimum efficacy> <package path>
+# Usage: mutation.sh <minimum efficacy> <package path> [regular expression of files to skip]
 # Runs mutation testing, and fails if mutants survive or too many time out unevaluated.
 set -u
 threshold=$1
 path=$2
+exclude=${3:-}
 # More than this share of timed-out mutants means the score isn't meaningful.
 max_timeout_percent=20
 
-output=$(GOFLAGS=-count=1 go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.5.0 unleash \
-	--workers 2 --timeout-coefficient 30 --threshold-efficacy "$threshold" "$path" 2>&1)
+output=$(GOFLAGS=-count=1 go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0 unleash \
+	--workers 2 --timeout-coefficient 30 --threshold-efficacy "$threshold" ${exclude:+--exclude-files "$exclude"} "$path" 2>&1)
 status=$?
 printf '%s\n' "$output" | grep -E 'LIVED|TIMED OUT|Killed:|Timed out:|efficacy'
 [ "$status" -eq 0 ] || { echo "mutation: $path is below $threshold% efficacy"; exit 1; }

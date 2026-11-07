@@ -2,6 +2,7 @@ package sqs
 
 import (
 	"context"
+	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -47,7 +48,7 @@ func start(t testing.TB, dir string) *env {
 		t.Fatal(err)
 	}
 	ctx := kernel.WithPrincipal(context.Background(), principal("111", "us-east-1"))
-	return &env{s: s, clock: fake, sched: sched, ctx: context.WithValue(ctx, hostKey{}, "localhost:4750")}
+	return &env{s: s, clock: fake, sched: sched, ctx: context.WithValue(ctx, baseURLKey{}, "http://localhost:4750")}
 }
 
 func newEnv(t testing.TB) *env {
@@ -500,6 +501,19 @@ func TestServeHTTPRoundTrip(t *testing.T) {
 	w := httptest.NewRecorder()
 	e.s.ServeHTTP(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "http://example.test/111/q") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestQueueURLKeepsHTTPSUnderTLS(t *testing.T) {
+	e := newEnv(t)
+	r := httptest.NewRequest("POST", "https://localhost:4750/", strings.NewReader(`{"QueueName":"secure"}`))
+	r = r.WithContext(e.ctx)
+	r.Header.Set("X-Amz-Target", "AmazonSQS.CreateQueue")
+	r.TLS = &tls.ConnectionState{}
+	w := httptest.NewRecorder()
+	e.s.ServeHTTP(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "https://localhost:4750/111/secure") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

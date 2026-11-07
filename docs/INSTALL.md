@@ -1,6 +1,6 @@
 # Install and Launch NexusStack with Docker
 
-> **Mostly planned.** No image is published yet, so you'd build it from source for now (see the [README](../README.md)). Core mode, part of SQS, `nexus healthcheck` and `nexus version` work today. S3, Lambda, Full mode and the `nexus doctor`, `ui`, `snapshot` and `runtimes` commands described here aren't built yet. `YOUR_RELEASE_HOST` is a placeholder.
+> **Mostly planned.** No image is published yet, so you'd build it from source for now (see the [README](../README.md)). Core mode, part of SQS, TLS, signature checks, and the `nexus healthcheck`, `status`, `ca` and `version` commands work today. S3, Lambda, Full mode and the `nexus doctor`, `ui`, `snapshot` and `runtimes` commands described here aren't built yet. `YOUR_RELEASE_HOST` is a placeholder.
 
 ## What you need
 
@@ -61,6 +61,38 @@ docker compose exec nexus nexus ui
 
 This prints a one-time link to `http://localhost:4751`. Open it to sign in. The link stops working after one use.
 
+## Use TLS
+
+To serve cloud APIs over HTTPS and HTTP/2, start NexusStack with TLS on, then give your tools its local CA certificate:
+
+```sh
+NEXUS_TLS=on docker compose up -d
+docker compose exec -T nexus nexus ca > nexus-ca.pem
+
+export AWS_CA_BUNDLE="$PWD/nexus-ca.pem"
+aws --endpoint-url https://localhost:4750 sqs list-queues
+```
+
+The CA is created once per install. It can only issue certificates for local names (`localhost`, `nexus`, `*.nexus.localhost`, `127.0.0.1` and `::1`), so even a stolen key couldn't impersonate a real website. Avoid adding it to your system's trust store: pointing individual tools at the file is enough. The admin API stays on plain HTTP, so keep it on loopback.
+
+## Require real signatures
+
+By default, NexusStack accepts any credentials. For a shared instance, list the keys it should accept, as `key:secret` pairs separated by commas:
+
+```sh
+NEXUS_AWS_CREDENTIALS=AKIDEXAMPLE:examplesecret docker compose up -d
+```
+
+Requests must then be correctly signed by one of those keys. Use keys made up for NexusStack, never real AWS keys.
+
+## Check the instance
+
+```sh
+docker compose exec nexus nexus status
+```
+
+This shows each service's coverage and any failing background tasks. It reads the admin token from the data directory, so it works only for someone who can already read that directory. The token is in `admin-token` there, if you call the admin API directly.
+
 ## Add Lambda, RDS and ECS
 
 Download `compose.containers.yaml` next to `compose.yaml`, then run:
@@ -113,6 +145,8 @@ Set these in your shell or in a `.env` file next to `compose.yaml`.
 | `NEXUS_IMAGE` | Pinned release | Use a different image, such as one from a private registry |
 | `NEXUS_PROFILE` | `dev` | `dev`, `ci` (temporary state) or `durable` (safest writes) |
 | `NEXUS_MEMORY` | `2g` | Memory limit for the `nexus` container |
+| `NEXUS_TLS` | `off` | `on` serves cloud APIs over HTTPS |
+| `NEXUS_AWS_CREDENTIALS` | Empty | `key:secret` pairs. If set, requests must be signed by one of them |
 
 ## Run in CI
 
@@ -131,7 +165,10 @@ Pin the image to a digest in CI, so a pipeline always tests against the same bui
 |---|---|
 | `port is already allocated` | Another program is using 4750 or 4751. Stop it, or change the left-hand port in `compose.yaml` and update `AWS_ENDPOINT_URL` to match. |
 | `Could not connect to the endpoint URL` | Run `docker compose ps` to check that `nexus` is healthy, and check the endpoint URL you passed. |
-| `InvalidClientTokenId` or `UnrecognizedClientException` | Your call went to real AWS, which rejected the dummy credentials. NexusStack doesn't send these errors. Pass `--endpoint-url`, or set the endpoint in your SDK client. |
+| `InvalidClientTokenId` or `UnrecognizedClientException` | If `NEXUS_AWS_CREDENTIALS` is set, your access key isn't in that list. If it isn't set, your call went to real AWS, which rejected the dummy credentials: pass `--endpoint-url`, or set the endpoint in your SDK client. |
+| `SignatureDoesNotMatch` | Your secret key doesn't match the one in `NEXUS_AWS_CREDENTIALS`. |
+| `CERTIFICATE_VERIFY_FAILED` or `certificate signed by unknown authority` | Your tool doesn't trust the local CA. See [Use TLS](#use-tls). |
+| `can be accessed by other users` | A secret file has loose permissions. Run `chmod 600` on it, or delete it to create a new one. |
 | An S3 bucket name won't resolve | Set your client to path-style S3 addressing. Run `nexus doctor` for details. |
 | "Lambda needs Docker access" | You're in Core mode. Start Full mode as shown above. |
 | A function fails with an architecture error | Rebuild the package for your machine's architecture, or set the function's `Architectures` to match. |

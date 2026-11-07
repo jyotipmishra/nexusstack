@@ -2,12 +2,15 @@
 package aws
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
@@ -16,36 +19,44 @@ import (
 // DefaultAccount is the account every caller belongs to until accounts are modeled.
 const DefaultAccount = "000000000000"
 
-// Credential is the parsed credential scope of a SigV4 Authorization header.
+// Credential is the parsed content of a SigV4 Authorization header.
 type Credential struct {
-	AccessKey string
-	Date      string
-	Region    string
-	Service   string
+	AccessKey     string
+	Date          string
+	Region        string
+	Service       string
+	SignedHeaders string
+	Signature     string
 }
 
-// ParseAuthorization reads the credential scope of a SigV4 Authorization header.
-//
-// It doesn't verify the signature yet, because callers use dummy credentials by default.
-// This isn't a security boundary: emulated IAM and the ingress checks provide those.
+// ParseAuthorization reads a SigV4 Authorization header without verifying it.
 func ParseAuthorization(header string) (Credential, error) {
 	var c Credential
-	rest, ok := strings.CutPrefix(header, "AWS4-HMAC-SHA256 ")
+	rest, ok := strings.CutPrefix(header, sigv4Scheme+" ")
 	if !ok {
 		return c, errors.New("not a SigV4 Authorization header")
 	}
+	var scope string
 	for _, field := range strings.Split(rest, ",") {
-		value, ok := strings.CutPrefix(strings.TrimSpace(field), "Credential=")
-		if !ok {
-			continue
+		name, value, _ := strings.Cut(strings.TrimSpace(field), "=")
+		switch name {
+		case "Credential":
+			scope = value
+		case "SignedHeaders":
+			c.SignedHeaders = value
+		case "Signature":
+			c.Signature = value
 		}
-		parts := strings.Split(value, "/")
-		if len(parts) != 5 || parts[4] != "aws4_request" || slices.Contains(parts, "") {
-			return c, errors.New("malformed SigV4 credential scope")
-		}
-		return Credential{AccessKey: parts[0], Date: parts[1], Region: parts[2], Service: parts[3]}, nil
 	}
-	return c, errors.New("the Authorization header has no Credential")
+	if scope == "" {
+		return c, errors.New("the Authorization header has no Credential")
+	}
+	parts := strings.Split(scope, "/")
+	if len(parts) != 5 || parts[4] != "aws4_request" || slices.Contains(parts, "") {
+		return c, errors.New("malformed SigV4 credential scope")
+	}
+	c.AccessKey, c.Date, c.Region, c.Service = parts[0], parts[1], parts[2], parts[3]
+	return c, nil
 }
 
 type registered struct {
@@ -56,12 +67,23 @@ type registered struct {
 
 // Provider routes AWS-shaped requests to their service.
 type Provider struct {
+	opts     Options
 	services []registered
 }
 
+// Options configures the provider.
+type Options struct {
+	// Credentials maps access keys to secret keys. If any are set, every request must carry
+	// a valid signature from one of them. If none are set, signatures aren't checked, so
+	// dummy credentials work. That's the default, because it's a local development tool.
+	Credentials map[string]string
+	// Clock is used to reject old requests. It's required if Credentials are set.
+	Clock clock.Clock
+}
+
 // New returns the AWS provider with every supported service.
-func New() *Provider {
-	return &Provider{services: []registered{
+func New(o Options) *Provider {
+	return &Provider{opts: o, services: []registered{
 		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix},
 	}}
 }
@@ -91,7 +113,7 @@ func (p *Provider) Match(r *http.Request) (kernel.Service, bool) {
 	return nil, false
 }
 
-// Authenticate identifies the caller from the credential scope.
+// Authenticate identifies the caller, and verifies the signature if credentials are configured.
 func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
 	header := r.Header.Get("Authorization")
 	if header == "" {
@@ -99,7 +121,10 @@ func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
 	}
 	cred, err := ParseAuthorization(header)
 	if err != nil {
-		return kernel.Principal{}, &awsjson.Error{Type: "IncompleteSignature", Status: http.StatusBadRequest, Message: err.Error()}
+		return kernel.Principal{}, incomplete(err.Error())
+	}
+	if err := p.verify(r, cred); err != nil {
+		return kernel.Principal{}, err
 	}
 	return kernel.Principal{
 		ID: cred.AccessKey,
@@ -108,6 +133,24 @@ func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
 			{Key: "region", Value: cred.Region},
 		}},
 	}, nil
+}
+
+// verify checks the signature, if credentials are configured. It reads the whole body, because
+// the signature covers it, then puts it back for the service.
+func (p *Provider) verify(r *http.Request, cred Credential) error {
+	if len(p.opts.Credentials) == 0 {
+		return nil
+	}
+	secret, ok := p.opts.Credentials[cred.AccessKey]
+	if !ok {
+		return &awsjson.Error{Type: "InvalidClientTokenId", Status: http.StatusForbidden, Message: "The access key isn't one this NexusStack instance recognizes"}
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return &awsjson.Error{Type: "RequestEntityTooLarge", Status: http.StatusRequestEntityTooLarge, Message: "The request body couldn't be read"}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return verifySignature(r, cred, secret, body, p.opts.Clock.Now())
 }
 
 // WriteError writes err in the AWS JSON shape.
