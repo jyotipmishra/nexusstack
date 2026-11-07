@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *" # Nightly: longer fuzzing, and catches problems from new dependencies.
+  workflow_dispatch:
+  workflow_call: # The release workflow runs this whole pipeline first.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Lint, tests and 100% coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: make lint
+      - run: make coverage
+      - name: Generated code matches the API model
+        run: make generate && git diff --exit-code providers/aws/generated
+      - name: Go module files are tidy
+        run: go mod tidy && git diff --exit-code go.mod go.sum
+
+  mutation:
+    name: Mutation testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: make mutation
+
+  fuzz:
+    name: Fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: make fuzz
+        env:
+          FUZZTIME: ${{ github.event_name == 'schedule' && '10m' || '20s' }}
+
+  docker:
+    name: Image and Compose smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - run: pipx install awscli
+      - run: make docker-smoke
+      - name: Image builds for both architectures
+        run: docker buildx build --platform linux/amd64,linux/arm64 .
+
+  passed:
+    name: CI passed
+    # The one check to require on pull requests, so adding a job doesn't change the rule.
+    if: always()
+    needs: [gate, mutation, fuzz, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || exit 1
+          done
+
+  report-nightly-failure:
+    name: Open an issue for a nightly failure
+    if: failure() && github.event_name == 'schedule'
+    needs: [passed]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh issue create --repo "$GITHUB_REPOSITORY" --title "Nightly CI failed" --body "See $RUN_URL"

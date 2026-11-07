@@ -1,0 +1,93 @@
+// Package server wires the kernel, providers and listeners together.
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/jyotipmishra/nexusstack/admin"
+	"github.com/jyotipmishra/nexusstack/ingress"
+	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/store"
+)
+
+const (
+	maxBodyBytes    = 64 << 20
+	shutdownTimeout = 10 * time.Second
+	readHeaderLimit = 10 * time.Second
+)
+
+// Config describes one NexusStack instance.
+type Config struct {
+	DataDir    string
+	Durability store.Durability
+	DataAddr   string
+	AdminAddr  string
+	Providers  []kernel.Provider
+	Clock      clock.Clock
+	// Listen opens a listener. It's replaceable so tests can simulate network failures.
+	Listen func(network, addr string) (net.Listener, error)
+	// Ready is called with the bound addresses once the instance accepts requests.
+	Ready func(dataAddr, adminAddr string)
+}
+
+// Run starts the instance and blocks until ctx is cancelled or a listener fails.
+func Run(ctx context.Context, cfg Config) (err error) {
+	stores := store.New(cfg.DataDir, cfg.Durability)
+	defer func() { err = errors.Join(err, stores.Close()) }()
+
+	var services []kernel.Service
+	for _, p := range cfg.Providers {
+		services = append(services, p.Services()...)
+	}
+	k := kernel.Kernel{Store: stores, Clock: cfg.Clock}
+	for i, s := range services {
+		if startErr := s.Start(ctx, k); startErr != nil {
+			return errors.Join(fmt.Errorf("start %s: %w", s.Descriptor().Name, startErr), stopAll(services[:i]))
+		}
+	}
+	defer func() { err = errors.Join(err, stopAll(services)) }()
+
+	dataLn, err := cfg.Listen("tcp", cfg.DataAddr)
+	if err != nil {
+		return fmt.Errorf("listen for AWS APIs: %w", err)
+	}
+	adminLn, err := cfg.Listen("tcp", cfg.AdminAddr)
+	if err != nil {
+		return errors.Join(fmt.Errorf("listen for the admin API: %w", err), dataLn.Close())
+	}
+
+	dataSrv := &http.Server{Handler: ingress.New(cfg.Providers, maxBodyBytes), ReadHeaderTimeout: readHeaderLimit}
+	adminSrv := &http.Server{Handler: admin.New(services), ReadHeaderTimeout: readHeaderLimit}
+	failed := make(chan error, 2)
+	go func() { failed <- dataSrv.Serve(dataLn) }()
+	go func() { failed <- adminSrv.Serve(adminLn) }()
+	cfg.Ready(dataLn.Addr().String(), adminLn.Addr().String())
+
+	var serveErr error
+	select {
+	case <-ctx.Done():
+	case serveErr = <-failed:
+		serveErr = fmt.Errorf("server stopped: %w", serveErr)
+	}
+	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	return errors.Join(serveErr, dataSrv.Shutdown(shutdown), adminSrv.Shutdown(shutdown))
+}
+
+func stopAll(services []kernel.Service) error {
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	var errs []error
+	for _, s := range services {
+		if err := s.Stop(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("stop %s: %w", s.Descriptor().Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}

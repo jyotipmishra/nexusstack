@@ -1,0 +1,53 @@
+# Adds Lambda, RDS and ECS by starting the guard, the only container that holds the Docker socket.
+# Use with: docker compose -f compose.yaml -f compose.containers.yaml up -d
+#
+# Access to the Docker socket is equivalent to root on the host, so keep this file out of use
+# unless you need these services.
+services:
+  nexus:
+    environment:
+      NEXUS_CONTAINER_ENGINE: guard
+      DOCKER_HOST: tcp://guard:2375
+    networks:
+      - default
+      - nexus-control
+      - nexus-runtime
+    depends_on:
+      guard:
+        condition: service_healthy
+
+  guard:
+    image: ${NEXUS_IMAGE:-ghcr.io/jyotipmishra/nexusstack:0.1.0}
+    command: ["guard"]
+    restart: unless-stopped
+    environment:
+      NEXUS_GUARD_RUNTIME_NETWORK: nexus-runtime
+    volumes:
+      # A read-only mount does not limit API calls. The guard's request filter does that.
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - nexus-control
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "nexus", "guard", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 3s
+
+networks:
+  # Only nexus and the guard join this. User containers can't reach the guard.
+  nexus-control:
+    internal: true
+  # Lambda, RDS and ECS containers join this. It has no internet access by default.
+  nexus-runtime:
+    name: nexus-runtime
+    internal: true

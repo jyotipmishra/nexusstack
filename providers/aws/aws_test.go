@@ -1,0 +1,100 @@
+package aws
+
+import (
+	"errors"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
+)
+
+const goodHeader = "AWS4-HMAC-SHA256 Credential=AKID/20260101/eu-west-1/sqs/aws4_request, SignedHeaders=host, Signature=abc"
+
+func TestParseAuthorization(t *testing.T) {
+	got, err := ParseAuthorization(goodHeader)
+	want := Credential{AccessKey: "AKID", Date: "20260101", Region: "eu-west-1", Service: "sqs"}
+	if err != nil || got != want {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, bad := range []string{
+		"",
+		"Basic abc",
+		"AWS4-HMAC-SHA256 SignedHeaders=host",
+		"AWS4-HMAC-SHA256 Credential=a/b/c/d",
+		"AWS4-HMAC-SHA256 Credential=a/b/c/d/wrong",
+		"AWS4-HMAC-SHA256 Credential=a//c/d/aws4_request",
+	} {
+		if _, err := ParseAuthorization(bad); err == nil {
+			t.Errorf("%q parsed without error", bad)
+		}
+	}
+}
+
+func FuzzParseAuthorization(f *testing.F) {
+	f.Add(goodHeader)
+	f.Add("AWS4-HMAC-SHA256 Credential=////")
+	f.Fuzz(func(t *testing.T, header string) {
+		c, err := ParseAuthorization(header)
+		if err == nil && (c.AccessKey == "" || c.Date == "" || c.Region == "" || c.Service == "") {
+			t.Fatalf("accepted empty fields from %q: %+v", header, c)
+		}
+	})
+}
+
+func TestMatch(t *testing.T) {
+	p := New()
+	for _, tc := range []struct {
+		name, auth, target string
+		want               bool
+	}{
+		{"credential scope", goodHeader, "", true},
+		{"target header", "", "AmazonSQS.SendMessage", true},
+		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "", false},
+		{"not aws", "Bearer x", "", false},
+		{"nothing", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "/", nil)
+			r.Header.Set("Authorization", tc.auth)
+			r.Header.Set("X-Amz-Target", tc.target)
+			_, ok := p.Match(r)
+			if ok != tc.want {
+				t.Fatalf("Match = %v, want %v", ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestAuthenticate(t *testing.T) {
+	p := New()
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", goodHeader)
+	got, err := p.Authenticate(r)
+	if err != nil || got.ID != "AKID" || got.Scope.Get("region") != "eu-west-1" || got.Scope.Get("account") != DefaultAccount {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, tc := range []struct{ header, want string }{
+		{"", "MissingAuthenticationToken"},
+		{"Basic abc", "IncompleteSignature"},
+	} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set("Authorization", tc.header)
+		_, err := p.Authenticate(r)
+		var e *awsjson.Error
+		if !errors.As(err, &e) || e.Type != tc.want {
+			t.Errorf("header %q: err = %v", tc.header, err)
+		}
+	}
+}
+
+func TestProviderBasics(t *testing.T) {
+	p := New()
+	if p.Name() != "aws" || len(p.Services()) != 1 {
+		t.Fatalf("%s %d", p.Name(), len(p.Services()))
+	}
+	w := httptest.NewRecorder()
+	p.WriteError(w, errors.New("hidden"))
+	if w.Code != 500 {
+		t.Fatalf("status = %d", w.Code)
+	}
+}

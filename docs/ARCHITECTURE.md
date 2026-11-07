@@ -1,0 +1,646 @@
+# NexusStack Architecture Design
+
+**Status:** Draft for review
+**Date:** 2026-11-07
+**Source:** the original NexusStack blueprint, kept outside this repository
+
+NexusStack runs cloud APIs locally so developers and CI pipelines can build and test against them without a cloud account. It starts with AWS and is designed so that GCP and Azure can be added later without rewriting the core.
+
+Numbers in this document are **targets to validate**, not measurements. Nothing has been built yet.
+
+**Related:** [visual architecture map](https://claude.ai/artifact/EYnDm9r7B2TL6guTgr1cgi) ([local copy](architecture-map.html)), [install guide](INSTALL.md), [dashboard spec](DASHBOARD.md), [testing strategy](TESTING.md), [Compose files](../deploy/).
+
+---
+
+## Build status
+
+Milestone M0 is in progress. This section reflects what's actually been run.
+
+| Part | Status |
+|---|---|
+| Provider and service contracts, clock, per-service SQLite store, migrations | Built |
+| Ingress with Host and Origin checks, body limit and panic containment | Built |
+| Admin API | Health and readiness only; no token auth yet, because there's nothing sensitive on it |
+| Code generator for the AWS JSON protocol | Built, covering all 23 SQS operations |
+| SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes or long polling |
+| AWS provider | Reads the SigV4 credential scope, but doesn't verify signatures yet |
+| Fake second provider (`testcloud`) | Built, and runs through the real server |
+| Docker image and Core mode Compose file | Built and tested locally |
+| Coverage gate, fuzzing and mutation testing | Built and run locally |
+| CI | Runs on every pull request, on `main` and nightly, and passes on Linux x86_64. arm64 tests aren't running yet |
+| Release workflow | Written, but hasn't run. A version tag runs the full pipeline, then publishes the image |
+| **Not started in M0** | Blob store, event bus and outbox, scheduler, container driver, snapshots, telemetry, supervisor, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
+
+**Measured on the development machine (x86_64 Mac):**
+
+| Measure | Result | Target |
+|---|---|---|
+| `SendMessage` at service level, without HTTP | About 173 µs (about 5,800 per second) | No target yet |
+| Send, receive and delete at service level | About 552 µs (about 1,800 per second) | No target yet |
+| Idle memory in Docker | About 10 MB, with one service | Under 150 MB |
+| Image size | 17 MB | No target |
+
+These are single runs with one service, so they're encouraging but not a verdict. The first spike's question about pure-Go SQLite is answered well enough to continue, though performance under concurrent load and with HTTP overhead hasn't been measured. The Lambda spike hasn't been run.
+
+---
+
+## 1. Summary of the design
+
+Five decisions shape everything else:
+
+1. **One Go binary with a shared kernel.** Services run inside the process unless they truly need a separate runtime. Lambda, RDS, ECS and EKS use containers. S3, SQS and DynamoDB don't, so they work without Docker and start instantly.
+2. **Three layers, with one neutral layer.** Wire protocols and service behavior are provider-specific. Storage, queues, timers, containers and events are neutral building blocks. We do not try to create a universal "storage API" over S3, GCS and Azure Blob, because that would make all three inaccurate.
+3. **Generate the API surface from official models.** Parsers, serializers and validation come from AWS's published Smithy models. Humans write behavior only. This is what makes hundreds of operations maintainable.
+4. **Secure by default, with explicit opt-in for anything risky.** It binds to loopback only, the admin API is authenticated, and user code never touches the Docker socket. Privileged features such as EKS require a deliberate opt-in.
+5. **Scale by running more instances, not by sharing one.** Each developer or CI job gets its own instance. This avoids most multi-tenant security and noisy-neighbor problems.
+
+---
+
+## 2. Requirements
+
+### Functional
+
+- Accept unmodified AWS SDK, CLI, Terraform and CDK traffic.
+- Emulate each supported operation closely enough that application tests behave as they would on AWS.
+- Connect services together: S3 notifications, DynamoDB Streams to Lambda, SNS to SQS, and so on.
+- Save, restore and reset state.
+- Provide a CLI and a web dashboard.
+
+### Non-functional targets
+
+| Goal | Target |
+|---|---|
+| Startup, no container engines | p95 under 1 s |
+| Idle memory | Under 150 MB |
+| Added latency, in-process services | p99 under 5 ms, excluding the operation's own disk I/O |
+| Lambda warm invocation | Under 10 ms of platform overhead, excluding user code |
+| Crash recovery | No acknowledged write lost on process crash; restart under 3 s |
+| Install to first successful call | Under 2 minutes |
+| Platforms | macOS and Linux on x86_64 and arm64; Windows via WSL2 first |
+
+### What "scalable" means here
+
+An emulator doesn't need to absorb production traffic. It needs to scale in four other ways:
+
+| Dimension | How the design handles it |
+|---|---|
+| Number of services and operations | Code generation and a uniform service contract |
+| Concurrency on one machine | Bounded queues, per-service limits, one database per service |
+| Parallel CI | Ephemeral instances with random ports and no shared state |
+| Teams | Shared snapshots, and one instance per user or pipeline on a server |
+
+### Assumptions (please correct these)
+
+- A small team, so simplicity beats theoretical flexibility.
+- Go for the core and React for the dashboard, as in the blueprint.
+- Primary use is development and automated tests. It is never a production runtime.
+
+---
+
+## 3. High-level architecture
+
+```
+  AWS SDK / CLI / Terraform / CDK            nexus CLI        Web dashboard
+               |                                  |                 |
+               v  data plane (127.0.0.1:4750)     v  admin (127.0.0.1:4751)
+  +-------------------------------------+   +---------------------------+
+  | INGRESS                             |   | ADMIN API                 |
+  | TLS, Host/Origin checks, limits     |   | Token auth, state, health |
+  +------------------+------------------+   +-------------+-------------+
+                     v                                    |
+  +-------------------------------------+                 |
+  | PROVIDER PACK (aws)  later: gcp, az |                 |
+  | 1. Detect provider and service      |                 |
+  | 2. Decode wire protocol (generated) |                 |
+  | 3. Authenticate (SigV4)             |                 |
+  | 4. Middleware: trace, IAM, chaos    |                 |
+  | 5. Service logic (hand-written)     |<----------------+
+  | 6. Encode response and errors       |
+  +------------------+------------------+
+                     v
+  +----------------------------------------------------------------------+
+  | KERNEL (provider-neutral; no cloud-specific imports allowed)         |
+  | Resource registry | Metadata store | Blob store | Queue primitive    |
+  | Event bus + outbox | Scheduler | Container driver | Telemetry        |
+  | Supervisor | Snapshots | Policy engine interface                     |
+  +-----------+-----------------------+-----------------------+----------+
+              v                       v                       v
+        SQLite (WAL),         Content-addressed        Docker / Podman
+        one DB per service    blobs on disk            (Lambda, RDS, ECS, EKS)
+```
+
+### Data flow: `PutObject` that triggers a Lambda
+
+1. Ingress checks the Host header and limits, then assigns a request ID and trace.
+2. The AWS pack identifies S3 and decodes the `rest-xml` request using generated code.
+3. SigV4 is checked and IAM middleware evaluates the request according to the current mode.
+4. The S3 service streams the body to a temporary file and hashes it, then fsyncs and renames it into the blob store.
+5. One SQLite transaction writes the object metadata **and** an outbox event, then the client gets its 200.
+6. The dispatcher reads the outbox and invokes the Lambda service with at-least-once delivery.
+
+If the process dies after step 5, the event still fires on restart. This is the same guarantee model AWS gives, and it avoids a whole class of lost-event bugs.
+
+---
+
+## 4. Multi-cloud design
+
+This is the design's most important long-term decision.
+
+### Where the provider boundary sits
+
+| Layer | Examples | Shared across clouds? |
+|---|---|---|
+| Wire protocol and auth | SigV4 and XML; Google OAuth and gRPC; Azure AD and ARM | No |
+| Service behavior | S3 versioning, GCS generations, Azure Blob leases | No |
+| Primitives | Blob store, metadata store, queues, timers, containers, events | **Yes** |
+
+Each provider pack writes its own service behavior on top of shared primitives. GCS and S3 share a blob store, but not a "bucket API". Their differences are the very thing users are testing against.
+
+### The contracts
+
+```go
+// A provider pack: everything specific to one cloud.
+type Provider interface {
+    Name() string                                // "aws", "gcp", "azure"
+    Match(r *http.Request) (ServiceRef, bool)    // Does this request belong to us?
+    Services() []ServiceFactory
+    Authenticator() Authenticator                // SigV4, OAuth2, AAD
+    Errors() ErrorEncoder                        // Provider-shaped error bodies
+}
+
+// A service, in any provider. Same lifecycle for all of them.
+type Service interface {
+    Descriptor() ServiceDescriptor               // Name, operations, conformance levels
+    Start(ctx context.Context, k Kernel) error
+    Stop(ctx context.Context) error
+    Health(ctx context.Context) HealthStatus
+    Snapshot() SnapshotParticipant
+}
+
+// Works for AWS (account/region), GCP (project/location)
+// and Azure (subscription/resource group/location).
+type Scope struct {
+    Provider string
+    Path     []ScopeSegment                      // Ordered key/value pairs
+}
+
+// Neutral identity for any resource. The native ARN or URI is stored alongside it.
+type ResourceRef struct {
+    Scope   Scope
+    Service string
+    Type    string
+    ID      string
+    Native  string
+}
+```
+
+Events between services use the [CloudEvents](https://cloudevents.io) envelope internally, with the provider-native payload as the data. Each pack formats what its own consumers expect.
+
+### How to keep the boundary honest
+
+- **Automated import rule.** CI fails if `kernel/` imports anything under `providers/`.
+- **A fake third provider in tests.** `providers/testcloud` is a tiny non-AWS provider that uses a different auth scheme and scope shape. If a kernel change only works for AWS, its tests break.
+- **A real spike before freezing the kernel.** Build a minimal GCS or Azure Blob service on the kernel, then throw it away. This is cheap now and expensive to discover later.
+
+### Known future differences
+
+| Topic | AWS | GCP | Azure |
+|---|---|---|---|
+| Client routing | `AWS_ENDPOINT_URL` | Per-service `*_EMULATOR_HOST` and custom endpoints | Custom endpoints; ARM resource IDs |
+| Transport | HTTP/1.1 and HTTP/2 | Heavy gRPC, so HTTP/2 is mandatory | HTTPS, because SDK bearer tokens generally require TLS |
+| API models | Smithy | Protobuf and Discovery documents | OpenAPI |
+| Identity | SigV4, IAM | OAuth2, JWT | AAD tokens, RBAC |
+
+Ingress therefore supports HTTP/2 and TLS from day one, and code generation is built per provider rather than around Smithy alone.
+
+---
+
+## 5. Kernel components
+
+### Storage
+
+| Data | Choice | Reason |
+|---|---|---|
+| Metadata | Pure-Go SQLite, WAL mode, **one database per service** | SQLite allows one writer per database; a DynamoDB load test shouldn't stall SQS |
+| Blobs | Content-addressed files (`blobs/ab/cd/<sha256>`) | Immutable, so snapshots are cheap, duplicates collapse and hashes are already needed for ETags |
+| Events | Outbox table in each service's database | Event and state commit atomically |
+
+All access goes through a `MetadataStore` interface, so a shared-server deployment could use another backend later without touching service code.
+
+**Durability profiles:**
+
+| Profile | Settings | Use |
+|---|---|---|
+| `dev` (default) | WAL, `synchronous=NORMAL` | Survives a process crash; a power loss may drop the last commits |
+| `ci` | Temporary directory, deleted on exit | Speed and clean starts |
+| `durable` | WAL, `synchronous=FULL` | Shared or long-lived instances |
+
+### Changes from the blueprint's storage plan
+
+- **SQS/SNS: replace ring buffers with SQLite plus an in-memory index.** A ring buffer overwrites old data and suits strict arrival order. SQS needs retention, out-of-order deletes, visibility timeouts, delays, FIFO groups and DLQs. Use a SQLite table as the source of truth, with an in-memory heap ordered by `visible_at` for fast polling.
+- **DynamoDB: use SQLite alone at first.** The blueprint's separate key-value engine plus SQLite indexes means a crash can leave them disagreeing. In one store, item, GSI entries and stream records commit together. Replace it only if benchmarks demand it.
+- **S3: don't mirror objects as plain paths.** S3 keys can collide with filesystem rules (`a` and `a/b`, for instance), and versioning needs more than one body per key.
+
+### Container driver
+
+```go
+type ContainerDriver interface {
+    Ensure(ctx context.Context, spec ContainerSpec) (Handle, error)
+    Stop(ctx context.Context, h Handle) error
+    List(ctx context.Context, owner OwnerLabel) ([]Handle, error)
+    Logs(ctx context.Context, h Handle) (io.ReadCloser, error)
+}
+```
+
+Docker and Podman implementations come first. `ContainerSpec` deliberately has no fields for privileged mode, host mounts or host networking. The one exception is a separate, explicitly gated method for EKS (see section 8).
+
+Every container is labelled with its owner and instance ID, so orphans are found and removed at startup.
+
+### Other kernel services
+
+- **Resource registry:** a list of every resource across services. It powers the dashboard, `nexus status` and snapshots.
+- **Scheduler:** durable timers for TTLs, lifecycle rules, visibility timeouts and EventBridge schedules. A controllable clock lets tests jump forward instead of sleeping for an hour.
+- **Telemetry:** OpenTelemetry in-process, with logs and spans stored locally and optional OTLP export.
+- **Supervisor:** starts each service, contains its panics, restarts it with backoff and reports its state.
+
+---
+
+## 6. AWS provider pack
+
+### Request routing
+
+The blueprint only covers `X-Amz-Target` and S3. AWS actually has several protocols: `query`, `ec2`, `json`, `rest-json`, `rest-xml` and `rpc-v2-cbor`. Routing checks these in order:
+
+1. The service name in the SigV4 credential scope, which is the most reliable signal
+2. The `X-Amz-Target` header
+3. The Host header, including virtual-hosted S3
+4. Path rules from the Smithy models
+
+The chosen hostname pattern is `<bucket>.s3.nexus.localhost`. The blueprint's `*.localhost.nexusstack.local` has two problems: `.local` is reserved for multicast DNS, and a TLS wildcard only covers one label, so it wouldn't match `bucket.s3...`. `*.localhost` resolved to loopback on this Mac when tested, but it must be tested on every target platform, with path-style S3 as the fallback.
+
+### Code generation
+
+```
+Smithy models --> nexus-codegen --> Types, serializers, validators, operation stubs, coverage data
+```
+
+Every operation has a declared conformance level:
+
+| Level | Meaning |
+|---|---|
+| `full` | Behavior verified against AWS |
+| `partial` | Works, with documented gaps |
+| `stub` | Accepts the call and stores data, without side effects |
+| `none` | Returns a clear "not implemented in NexusStack" error |
+
+**An unsupported operation never silently succeeds.** A fake success creates tests that pass locally and fail in production, which is the worst failure an emulator can have. The coverage table is published with every release.
+
+### Lambda execution model
+
+This resolves the blueprint's conflict between "isolated container per invocation" and "reuse warm containers". It should match real AWS:
+
+- One environment handles **one invocation at a time**.
+- An environment **may be reused** for later invocations of the **same function version**.
+- It is **never shared** across functions or versions.
+- `NEXUS_LAMBDA_REUSE=false` forces a fresh container each time, for tests that need that isolation.
+
+NexusStack implements the Lambda Runtime API. Runtime containers poll it for work, the same way they do on AWS, so standard base images work unmodified. Warm pools are capped by the memory limit and idle containers are evicted.
+
+### Lambda runtimes
+
+The first release supports five runtimes: **Node.js (22 and 24), Python, Java, Go and LLRT**. All five speak the same Runtime API, so the service has one invocation path. Adding a runtime means adding a profile, not writing a new executor.
+
+| Runtime | `Runtime` value on the function | Container image | Handler | Packaging |
+|---|---|---|---|---|
+| **Node.js 22** | `nodejs22.x` | `public.ecr.aws/lambda/nodejs:22` | `index.handler` | Zip or image, CommonJS or ES modules |
+| **Node.js 24** | `nodejs24.x` | `public.ecr.aws/lambda/nodejs:24` | `index.handler` | Zip or image, CommonJS or ES modules |
+| **Python** | `python3.13` | `public.ecr.aws/lambda/python:3.13` | `app.handler` | Zip or image |
+| **Java** | `java21` | `public.ecr.aws/lambda/java:21` | `com.example.Handler::handleRequest` | Zip, JAR or image |
+| **Go** | `provided.al2023` | `public.ecr.aws/lambda/provided:al2023` | Ignored; runs `bootstrap` | Zip containing a compiled `bootstrap` |
+| **LLRT** | `provided.al2023` | `public.ecr.aws/lambda/provided:al2023` | `index.handler` | Zip containing the LLRT `bootstrap`, or a layer |
+
+Versions are a starting point. Confirm them against AWS's supported list when building, because AWS retires runtimes over time.
+
+```go
+// All runtime differences live in data. There is no per-language execution code.
+type RuntimeProfile struct {
+    ID         string            // "nodejs22.x"
+    Images     map[Arch]string   // Pinned by digest, per architecture
+    Bootstrap  BootstrapRule     // Where the entry point comes from
+    Validate   func(Package) error // Fails early with a clear message
+    MinMemory  int               // Warn below this
+}
+```
+
+**Runtime-specific behavior:**
+
+- **Node.js and Python:** the simplest cases. Packages with native modules must match the function's architecture, so a mismatch gets a specific error instead of a confusing import failure.
+- **Node.js 24:** AWS no longer supports callback-style handlers (`(event, context, callback)`) on this version, while Node.js 22 still does. A handler that works on 22 can therefore fail on 24, and NexusStack must show that difference rather than hide it. Because it uses AWS's own base images, the behavior comes from AWS's runtime, and the shared suite checks it on both versions.
+- **Java:** the JVM makes cold starts much slower, so it benefits most from warm reuse. NexusStack warns if the memory limit is below a practical JVM minimum (proposed: 512 MB). SnapStart settings are accepted but have no effect at first, and that's documented as a coverage gap.
+- **Go:** there's no dedicated Go runtime. AWS retired `go1.x`, so functions use `provided.al2023` with a compiled `bootstrap`. A function that asks for `go1.x` gets an error that names the replacement, and a zip with no executable `bootstrap` is rejected at creation.
+- **LLRT:** this needs special care.
+    - It isn't an AWS-managed runtime. On AWS, you deploy it as a custom runtime with its own `bootstrap`, so NexusStack does the same and adds no fake `Runtime` value. Deployments then work on real AWS unchanged.
+    - As a convenience, the opt-in function tag `nexus:runtime=llrt` injects a pinned, checksum-verified `bootstrap` when the package doesn't include one. Because AWS ignores this tag, a package relying on it will fail there, so NexusStack logs a warning.
+    - LLRT implements only part of the Node.js API and is marked experimental by its maintainers. NexusStack runs what LLRT itself provides. It doesn't paper over the gaps, so a package that fails here should fail the same way on AWS.
+
+**Rules that apply to all five:**
+
+| Concern | Behavior |
+|---|---|
+| **Keeping calls local** | Functions get `AWS_ENDPOINT_URL` pointing at NexusStack, so SDK calls inside a function can't reach real AWS by accident |
+| **Credentials** | Temporary dummy credentials for the function's execution role, so emulated IAM can evaluate its calls |
+| **Isolation** | Read-only root filesystem with a writable `/tmp`, plus dropped capabilities and CPU, memory and PID limits |
+| **Separation between functions** | The Runtime API identifies each caller by its container IP on `nexus-runtime`, so one function can't take another's invocations |
+| **Memory** | The limit is the smaller of the function's `MemorySize` and `NEXUS_LAMBDA_MAX_MEMORY`, with a warning if the function's value is reduced |
+| **Architecture** | Runs natively when the function's architecture matches the host; otherwise gives a clear error, unless emulation is explicitly enabled |
+| **Images** | Pulled on first use, or ahead of time with `nexus runtimes pull`. An air-gapped bundle includes all of them |
+
+**Testing:** one shared conformance suite runs against every runtime version, including both Node.js versions, on x86_64 and arm64. It covers the handler context, environment variables, error format, timeouts, memory limits, large payloads, `/tmp` reuse, warm reuse and an SDK call back into NexusStack. Cold and warm timings are published per runtime and platform.
+
+### Scope recommendation
+
+The blueprint names 14 services in its table, plus 4 pasted into the Cognito row, and says "12" in the licensing section. It also **omits services that most workloads need:**
+
+| Missing | Why it matters |
+|---|---|
+| **STS** | SDKs and Terraform commonly call it; `AssumeRole` and `GetCallerIdentity` are near-universal |
+| **API Gateway** | Used in the blueprint's own tracing example; the usual front door to Lambda |
+| **KMS and Secrets Manager** | Common in any security-conscious application |
+| **CloudFormation** | Required for CDK and SAM deployments |
+
+Proposed order, with each stage usable on its own:
+
+| Stage | Services | Done when |
+|---|---|---|
+| **M0 Kernel** | Ingress, kernel, code generation, CLI, testcloud, CI with all test gates | An SDK call round-trips through a generated service, with the 100% coverage gate active |
+| **M1 Core** | STS, IAM (audit mode), S3, SQS, DynamoDB | Official SDK suites pass; Terraform applies a sample stack |
+| **M2 Serverless** | Lambda (Node.js 22 and 24, Python, Java, Go, LLRT), SNS, EventBridge, CloudWatch, API Gateway | A sample event-driven app runs unchanged, and every runtime version passes the shared suite |
+| **M3 Application** | Step Functions, Cognito, KMS, Secrets Manager, CloudFormation | CDK deploys the sample app |
+| **M4 Containers and data** | RDS, ECS, Fargate | A containerized app with a real database runs |
+| **Phase 2** | EKS, VPC, CloudFront, Auto Scaling, Beanstalk | Decide based on user demand |
+
+VPC deserves particular caution: accepting the API calls is easy, but truly enforcing security groups across Docker networks is a large project. Start with the API plus simple network isolation, and label it `partial`.
+
+---
+
+## 7. Reliability
+
+### Failure handling
+
+| Failure | Behavior |
+|---|---|
+| A service panics | Supervisor contains it, returns a 500 in AWS format and restarts with backoff; other services keep running |
+| A service keeps crashing | Marked `degraded`; its calls fail fast with a clear error rather than hanging |
+| Whole process crashes | On restart: SQLite recovers, the outbox resumes, labelled containers are adopted or removed |
+| Docker unavailable | In-process services keep working; container services return a clear error; retried in the background |
+| Disk full | Writes fail with an actionable error; the dashboard warns at a threshold; quotas are configurable |
+| Overload | Bounded queues return AWS-style throttling errors, so SDK retry logic behaves normally |
+| Older state on upgrade | Versioned migrations with an automatic backup first; a newer state version refuses to run on an older binary |
+
+The blueprint uses "circuit breaker" to mean "restart crashed engines". Those are two mechanisms: a **supervisor** restarts things, and a **circuit breaker** stops sending calls to something failing. The design uses both.
+
+### Snapshots
+
+1. Pause writes briefly at a service boundary.
+2. Copy each database with SQLite's online backup.
+3. Write a manifest listing databases, blob hashes, schema versions and NexusStack version.
+4. Package the result as a compressed, optionally encrypted archive.
+
+Because blobs are immutable, unchanged blobs need no copying. The format is a versioned, documented contract, since teams will keep these files for a long time.
+
+### Testing
+
+All code must reach 100% coverage, enforced in CI from the first commit, with mutation testing to confirm that the tests check real behavior. CI also blocks a new feature that's missing its required tests. The [testing strategy](TESTING.md) has the full rules, and these are the main layers:
+
+| Layer | Runs | Purpose |
+|---|---|---|
+| Unit and fuzz tests | Every commit | Fuzz all parsers, since they accept untrusted input |
+| Official SDK suites (Go, JS, Python, Java), plus the SDK bundled with LLRT | Every PR | Real client compatibility |
+| Lambda runtime conformance suite (every runtime version, x86_64 and arm64) | Every PR | Same behavior across runtimes, apart from documented differences |
+| Recorded AWS fixtures | Every PR | Parity checks with no credentials or cost |
+| Terraform, CDK and SAM sample stacks | Every PR | The way people really use this |
+| Crash tests that kill the process mid-write | Nightly | Proves the durability claims |
+| Live parity against real AWS | Nightly, in an isolated account with a budget cap | Detects AWS behavior changes |
+
+Live parity is limited to a dedicated account, and those credentials exist only in that CI job.
+
+---
+
+## 8. Security
+
+### Two separate concerns
+
+**Emulated IAM** tests whether your application's policies are correct. **NexusStack security** protects the machine it runs on. Emulated IAM is not a security boundary for NexusStack itself.
+
+### Threat model
+
+| Threat | Mitigation |
+|---|---|
+| **A malicious website calls the local API** through the developer's browser (DNS rebinding, CSRF) | Host allowlist, Origin checks, no permissive CORS by default, separate admin port with a token |
+| **Docker socket abuse**, since socket access is effectively root on the host | Core mode has no socket access at all. Full mode gives it only to the guard sidecar, which inspects each request; never mounted into `nexus` or user containers; rootless Docker and Podman supported |
+| **Container escape from user code** | Dropped capabilities, `no-new-privileges`, default seccomp, CPU, memory and PID limits, per-instance networks |
+| **Exposure on the network** | Binds to `127.0.0.1` only; a non-loopback bind requires TLS and authentication, and refuses to start without them. The one exception is `NEXUS_BIND_MODE=container`, where the published port on the host is limited to loopback |
+| **SSRF through webhooks** (SNS HTTP subscriptions, Lambda egress) | Egress policy blocks link-local metadata addresses and, by default, private ranges |
+| **Real cloud credentials leak** | Log redaction of credentials and tokens; `nexus run` injects dummy credentials so real ones aren't sent in the first place |
+| **Tests accidentally hit real AWS** | **Confirmed risk:** AWS CLI 1.46.1 ignored `AWS_ENDPOINT_URL` in testing and called real AWS. `nexus run` must therefore not trust that variable: it injects dummy credentials, sets every endpoint form the tool supports, and blocks real AWS hosts through a proxy variable, so a stray call fails instead of leaving the machine. `nexus doctor` warns about real-looking credentials |
+| **Stolen local CA key** | Per-install CA, name-constrained to NexusStack hostnames, key file `0600`; not installed in the system trust store by default (use `AWS_CA_BUNDLE`) |
+| **Malicious input to parsers** | Generated parsers, size limits, XML entity expansion disabled, continuous fuzzing |
+| **Path traversal through object keys** | Content-addressed storage means user input never forms a file path |
+| **Malicious snapshot files** | Manifest and hash checks; safe extraction; signature checks for team snapshots |
+| **Compromised release or dependency** | Signed releases, SBOM, build provenance, pinned image digests, `govulncheck` in CI |
+
+### Secure defaults
+
+| Setting | Default |
+|---|---|
+| Listen address | Loopback only |
+| Admin API | Token required, created at install with `0600` permissions |
+| Dashboard login | One-time URL from `nexus ui` |
+| Telemetry to any outside service | Off; no account required |
+| Privileged containers | Refused unless `--allow-privileged` is set |
+| Third-party plugins | Not supported in v1; compiled-in only |
+
+**EKS requires special handling.** k3s runs only on Linux and generally needs a privileged container, so it can't truly be "embedded" in the binary on macOS, as the blueprint implies. Running it means accepting a privileged container on the developer's machine. It should be an explicit opt-in, and the docs should say why. The design standardizes on k3s run in a container, dropping the blueprint's `kind` and `Minikube` alternatives.
+
+### Emulated IAM
+
+Three modes, so teams can adopt it gradually:
+
+| Mode | Behavior |
+|---|---|
+| `off` (default) | No evaluation, for the easiest first run |
+| `audit` | Evaluates and logs what **would** be denied, but allows the call |
+| `enforce` | Denies, with AWS-shaped errors |
+
+The blueprint's "Explicit Deny > Allow > Implicit Deny" is correct but not complete. Real evaluation also involves resource policies, permission boundaries, session policies, SCPs, conditions and variables. Start with identity and resource policies plus common conditions, and publish what isn't covered, because a false "allowed" gives false confidence. `audit` mode is also a useful product feature in itself: it helps generate least-privilege policies.
+
+### Enterprise features
+
+| Need | Approach |
+|---|---|
+| SSO, SCIM | In the separate commercial control plane, not in the local binary |
+| Audit log | Append-only structured log of admin actions and policy decisions, exportable |
+| Central policy | Signed org config that can lock settings, such as allowed images or forbidding privileged mode |
+| Air-gapped use | Offline bundle containing the binary and images, plus private registry support |
+| Compliance | Published threat model, SBOMs, a vulnerability disclosure process and an external penetration test before the enterprise launch |
+
+---
+
+## 9. Ease of use
+
+### Docker is the primary install
+
+`docker compose up -d` is the supported way to install. The steps are in [INSTALL.md](INSTALL.md), and the files are in [deploy/](../deploy/).
+
+| Mode | Command | Docker socket |
+|---|---|---|
+| **Core** (default) | `docker compose up -d` | None |
+| **Full** (adds Lambda, RDS, ECS) | `docker compose -f compose.yaml -f compose.containers.yaml up -d` | Held only by the guard |
+
+Running in a container changes four parts of the design:
+
+- **The guard.** Allowing `nexus` to create containers directly would mean a bug in it could start a privileged container on the host. So a small `guard` sidecar holds the socket and inspects each request body, refusing privileged mode, host mounts, host networking and anything without the NexusStack owner label. Generic socket proxies filter by endpoint and can't check request bodies, so we build this ourselves, using the same image.
+- **Network separation.** `nexus-control` connects only `nexus` and the guard. User containers join `nexus-runtime`, so they can reach NexusStack's APIs but not the guard. `nexus-runtime` has no internet access by default.
+- **No host paths.** `nexus` and sibling containers don't share a filesystem view, so Lambda code is copied in through the Docker API instead of bind mounted.
+- **Port binding.** `nexus` listens on all interfaces inside its container, and Compose publishes the ports on `127.0.0.1` only.
+
+The guard reduces the risk but doesn't remove it: a compromised guard has full socket access. It's kept small, heavily fuzzed and unreachable from user containers for that reason.
+
+### CLI
+
+The same binary also runs directly without Docker, and it's available inside the container.
+
+```sh
+nexus up                           # Starts in about a second
+nexus run -- terraform apply       # Injects endpoint and dummy credentials
+nexus run -- npm test              # Works with any tool
+nexus status                       # Services, resources, health
+nexus doctor                       # Diagnoses Docker, ports, credentials, disk
+nexus snapshot save demo           # Save state
+nexus snapshot restore demo        # Restore state
+nexus reset                        # Clean slate
+nexus ui                           # Prints a one-time dashboard sign-in link
+```
+
+- **Few code changes.** Applications set one endpoint in their client configuration. `AWS_ENDPOINT_URL` can avoid even that, but only for tools confirmed to honor it (see the threat model).
+- **Errors that explain the fix.** For example: "Lambda needs Docker, which isn't running. Start Docker Desktop, then retry."
+- **Optional config.** A `nexus.yaml` can be committed to a repo for shared seed data and enabled services. Zero config must always work.
+- **CI integrations.** A GitHub Action, a Testcontainers module and a Docker image with random ports and ephemeral state.
+- **Lazy services.** Services start on first use, so a developer using only S3 pays only for S3.
+
+### Dashboard
+
+The dashboard uses React, Vite and Tailwind, embedded in the binary, and speaks only to the admin API. Data edits go through the same service logic as SDK calls, so a dashboard write can't bypass validation or skip triggering events.
+
+It launches with a light theme (white and blue) and a dark theme (dark and green). Because it displays untrusted stored data, it's treated as a security-sensitive surface. See the [dashboard spec](DASHBOARD.md) for themes, layout and security rules.
+
+---
+
+## 10. Observability
+
+The blueprint proposes embedding Grafana Loki and Tempo. **This design replaces that, for two reasons:**
+
+1. **Licensing.** Loki and Tempo have been licensed under AGPL-3.0 since 2021. Embedding them in the binary conflicts with an Apache 2.0 core and a proprietary enterprise edition. This needs legal confirmation, but the risk is high enough to avoid.
+2. **Weight.** They would work against the startup and memory targets.
+
+Instead:
+
+- Logs and trace spans go to a size-capped local store, and the dashboard provides log tailing and trace waterfalls.
+- `X-Amz-Trace-Id` and W3C trace context propagate across every service hop.
+- OTLP export lets anyone send data to their own Grafana, Jaeger or Datadog. A `nexus up --with-grafana` option can run Grafana's images as separate containers.
+- NexusStack also reports its own metrics at the admin API in Prometheus format.
+
+The health endpoints move to the admin port (`/health`, `/ready`), keeping the data plane purely AWS-shaped.
+
+---
+
+## 11. Code structure
+
+```
+nexusstack/
+  cmd/nexus/              CLI and server entry point
+  kernel/                 Neutral primitives; must not import providers/
+    store/ blob/ queue/ events/ scheduler/ container/ telemetry/ supervisor/ snapshot/
+  ingress/                TLS, HTTP/2, Host and Origin checks, limits
+  admin/                  Admin API and health
+  policy/                 Policy engine interface
+  providers/
+    aws/
+      codegen/            Smithy-based generator
+      generated/          Never hand-edited
+      protocols/  auth/  iam/
+      services/s3/ sqs/ dynamodb/ lambda/ ...
+    testcloud/            Fake provider that keeps the boundary honest
+  ui/                     React dashboard
+  guard/                  Docker socket filter, kept small
+  conformance/            SDK suites, fixtures, sample stacks
+  deploy/                 Docker Compose files
+  docs/
+```
+
+The enterprise edition lives in a **separate private repository** that imports public interfaces. The open-source core never depends on it, which keeps the licensing boundary clean.
+
+---
+
+## 12. Key decisions and trade-offs
+
+| Decision | Chosen | Alternative | What we give up |
+|---|---|---|---|
+| Service placement | In-process, containers when necessary | Every service in a container (blueprint's wording) | One panic could affect others, so we need the supervisor. We gain a fast start and no Docker requirement. |
+| Provider abstraction | Shared primitives only | Universal cloud API | Some repeated logic across providers. We gain accuracy. |
+| API surface | Generated from models | Handwritten | Up-front generator cost, which delays the first service. It pays off quickly at this scale. |
+| Metadata storage | SQLite per service | Single SQLite; Postgres; custom engine | Cross-service transactions, replaced by the outbox. |
+| Delivery guarantee | At-least-once | Exactly-once | Consumers can see duplicates, which also matches AWS. |
+| Isolation for teams | One instance per user or job | Shared multi-tenant server | Slightly more resource use. We avoid a big security surface. |
+| Plugins | Compiled-in | Dynamic third-party plugins | No community plugins at first, and much less supply chain risk. |
+| Test coverage | 100% enforced, plus mutation testing | A lower threshold on critical code only | Slower feature work and more test upkeep. No untested code merges. |
+| Docker access | Socket-free core, guard for full mode | Mount the socket into `nexus` | One more container and component to build. A bug in `nexus` can't directly start a privileged container. |
+| Observability | Built-in store and OTLP | Embedded Grafana stack | Less powerful querying. We gain a clean license and small footprint. |
+| Scope | Staged releases | 14 to 18 services at once | Later full coverage, in exchange for depth and reliability. |
+
+---
+
+## 13. Risks
+
+| Risk | Impact | Response |
+|---|---|---|
+| **Scope.** The API surface is vast, and depth is what earns trust. | High | Staged milestones; publish coverage honestly |
+| **Behavior drift** as AWS changes | High | Regenerate models regularly; nightly parity tests |
+| **Pure-Go SQLite performance** under write load | Medium | Benchmark during M0; the store interface permits a swap |
+| **Docker differences** across Desktop, Colima, Podman and Linux | Medium | Test matrix; `nexus doctor` |
+| **Lambda warm target** may be hard on macOS, since Docker runs in a VM | Medium | Measure early; publish results per platform |
+| **LLRT changes**, since it's experimental upstream | Medium | Pin the version and checksum; test each upgrade; keep it in the shared suite |
+| **Runtime and architecture matrix** multiplies test time (6 runtime versions on 2 architectures) | Medium | Shared suite and cached images; full matrix on merge if PR times grow too long |
+| **Licensing mistakes** in embedded dependencies | High | Automated license scan in CI |
+
+### What to revisit as this grows
+
+- Replace SQLite for DynamoDB if benchmarks fall short.
+- Add a shared metadata backend if on-server team use becomes common.
+- Add out-of-process plugins if a real community forms.
+- Move specific services out of process if crash isolation proves insufficient.
+
+---
+
+## 14. Decisions needed from the project owner
+
+| # | Question | Recommendation |
+|---|---|---|
+| 1 | Is the staged scope acceptable, starting with STS, IAM, S3, SQS and DynamoDB? | Yes. Depth earns trust. |
+| 2 | Team size and timeline? | Needed to turn milestones into dates. |
+| 3 | Should Lambda reuse containers by default? | Yes, matching AWS behavior. |
+| 4 | Confirm AGPL concerns and trademark use of AWS names with a lawyer? | Yes, before any public launch. |
+| 5 | Which provider next, GCP or Azure? | Not needed now; run the throwaway spike on one of them during M0. |
+
+---
+
+## 15. Next steps
+
+1. Review this document and settle section 14.
+2. Fix the source blueprint, or mark this document as the replacement.
+3. Install Go, which isn't currently on the development machine.
+4. Run three short spikes to test the riskiest assumptions:
+   - Pure-Go SQLite write throughput, per-service databases and crash recovery
+   - Generating one service (SQS, using the `json` protocol) from Smithy models
+   - Lambda warm invocation overhead through Docker on macOS
+5. Begin M0.

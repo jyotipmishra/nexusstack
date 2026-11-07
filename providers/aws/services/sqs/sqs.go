@@ -1,0 +1,422 @@
+// Package sqs implements the behavior of Amazon SQS on top of the shared kernel.
+//
+// Known gaps, so the level for these operations is partial: standard queues only,
+// no message attributes, long polling returns immediately, and message size limits
+// aren't enforced beyond the ingress limit. Unsupported inputs return a clear error.
+package sqs
+
+import (
+	"context"
+	"crypto/md5" //nolint:gosec // SQS's API specifies MD5 for body checksums.
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/store"
+	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
+	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
+)
+
+const (
+	defaultVisibility = 30
+	maxVisibility     = 43200
+	maxDelay          = 900
+	maxReceive        = 10
+	maxListResults    = 1000
+)
+
+var (
+	validQueueName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	validReceipt   = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+)
+
+var migrations = []string{`
+CREATE TABLE queues (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	region TEXT NOT NULL,
+	name TEXT NOT NULL,
+	visibility INTEGER NOT NULL,
+	delay INTEGER NOT NULL,
+	UNIQUE (account, region, name)
+);
+CREATE TABLE messages (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	queue_id INTEGER NOT NULL REFERENCES queues (id) ON DELETE CASCADE,
+	id TEXT NOT NULL,
+	body TEXT NOT NULL,
+	md5 TEXT NOT NULL,
+	visible_at INTEGER NOT NULL,
+	receipt TEXT,
+	receive_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX messages_ready ON messages (queue_id, visible_at, seq);
+CREATE INDEX messages_receipt ON messages (queue_id, receipt);
+`}
+
+// implemented lists the operations with real behavior. Every other operation
+// answers with a "not implemented" error from gen.Unimplemented.
+var implemented = map[string]kernel.Level{
+	"CreateQueue":    kernel.LevelPartial,
+	"DeleteMessage":  kernel.LevelPartial,
+	"DeleteQueue":    kernel.LevelPartial,
+	"GetQueueUrl":    kernel.LevelPartial,
+	"ListQueues":     kernel.LevelPartial,
+	"PurgeQueue":     kernel.LevelPartial,
+	"ReceiveMessage": kernel.LevelPartial,
+	"SendMessage":    kernel.LevelPartial,
+}
+
+// Service is the SQS service.
+type Service struct {
+	gen.Unimplemented
+	db    *sql.DB
+	clock clock.Clock
+	ops   map[string]awsjson.Operation
+}
+
+// New returns an SQS service, ready to be started.
+func New() *Service { return &Service{} }
+
+// Descriptor reports the conformance level of every operation in the API.
+func (s *Service) Descriptor() kernel.ServiceDescriptor {
+	levels := map[string]kernel.Level{}
+	for name := range gen.Operations(s) {
+		levels[name] = kernel.LevelNone
+		if level, ok := implemented[name]; ok {
+			levels[name] = level
+		}
+	}
+	return kernel.ServiceDescriptor{Name: gen.SigningName, Operations: levels}
+}
+
+// Start opens this service's database and brings its schema up to date.
+func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
+	db, err := k.Store.Open(gen.SigningName)
+	if err != nil {
+		return err
+	}
+	if err := store.Migrate(ctx, db, migrations); err != nil {
+		return err
+	}
+	s.db, s.clock, s.ops = db, k.Clock, gen.Operations(s)
+	return nil
+}
+
+// Stop has nothing to release, because the kernel owns the database.
+func (s *Service) Stop(context.Context) error { return nil }
+
+// Health reports whether the database is reachable.
+func (s *Service) Health(ctx context.Context) error { return s.db.PingContext(ctx) }
+
+type hostKey struct{}
+
+func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := context.WithValue(r.Context(), hostKey{}, r.Host)
+	awsjson.Serve(w, r.WithContext(ctx), gen.TargetPrefix, s.ops)
+}
+
+func scope(ctx context.Context) (account, region string) {
+	p := kernel.PrincipalFrom(ctx).Scope
+	return p.Get("account"), p.Get("region")
+}
+
+func queueURL(ctx context.Context, name string) string {
+	host, _ := ctx.Value(hostKey{}).(string)
+	account, _ := scope(ctx)
+	return "http://" + host + "/" + account + "/" + name
+}
+
+func (s *Service) nowMillis() int64 { return s.clock.Now().UnixMilli() }
+
+type queue struct {
+	id         int64
+	visibility int32
+	delay      int32
+}
+
+// lookup finds the queue a URL refers to, within the caller's account and region.
+func (s *Service) lookup(ctx context.Context, queueURL string) (queue, error) {
+	var q queue
+	u, err := url.Parse(queueURL)
+	if err != nil {
+		return q, gen.NewQueueDoesNotExistError("The queue URL isn't valid")
+	}
+	account, region := scope(ctx)
+	err = s.db.QueryRowContext(ctx,
+		`SELECT id, visibility, delay FROM queues WHERE account = ? AND region = ? AND name = ?`,
+		account, region, path.Base(u.Path)).Scan(&q.id, &q.visibility, &q.delay)
+	if errors.Is(err, sql.ErrNoRows) {
+		return q, gen.NewQueueDoesNotExistError("The specified queue does not exist")
+	}
+	return q, err
+}
+
+func inRange(name string, value, limit int32) error {
+	if value < 0 || value > limit {
+		return awsjson.InvalidParameter(name + " must be between 0 and " + strconv.Itoa(int(limit)))
+	}
+	return nil
+}
+
+func parseAttribute(name, value string, limit int32) (int32, error) {
+	n, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return 0, awsjson.InvalidParameter(name + " must be a whole number")
+	}
+	return int32(n), inRange(name, int32(n), limit)
+}
+
+// parseAttributes reads the queue attributes this build supports. An attribute it can't
+// honor is rejected, because ignoring it would change how the application behaves.
+func parseAttributes(attrs map[string]string) (visibility, delay int32, err error) {
+	visibility = defaultVisibility
+	for name, value := range attrs {
+		switch name {
+		case "VisibilityTimeout":
+			visibility, err = parseAttribute(name, value, maxVisibility)
+		case "DelaySeconds":
+			delay, err = parseAttribute(name, value, maxDelay)
+		default:
+			err = awsjson.Unsupported("The queue attribute " + name)
+		}
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	return visibility, delay, nil
+}
+
+// CreateQueue creates a queue. Repeating a call with the same attributes succeeds.
+func (s *Service) CreateQueue(ctx context.Context, in *gen.CreateQueueRequest) (*gen.CreateQueueResult, error) {
+	if strings.HasSuffix(in.QueueName, ".fifo") {
+		return nil, awsjson.Unsupported("FIFO queues")
+	}
+	if !validQueueName.MatchString(in.QueueName) {
+		return nil, awsjson.InvalidParameter("Queue names can have up to 80 letters, numbers, hyphens and underscores")
+	}
+	visibility, delay, err := parseAttributes(in.Attributes)
+	if err != nil {
+		return nil, err
+	}
+	account, region := scope(ctx)
+	var gotVisibility, gotDelay int32
+	err = s.db.QueryRowContext(ctx, `
+		INSERT INTO queues (account, region, name, visibility, delay) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (account, region, name) DO UPDATE SET name = excluded.name
+		RETURNING visibility, delay`,
+		account, region, in.QueueName, visibility, delay).Scan(&gotVisibility, &gotDelay)
+	if err != nil {
+		return nil, err
+	}
+	if gotVisibility != visibility || gotDelay != delay {
+		return nil, gen.NewQueueNameExistsError("A queue with this name already exists with different attributes")
+	}
+	return &gen.CreateQueueResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil
+}
+
+// GetQueueUrl returns the URL of an existing queue.
+func (s *Service) GetQueueUrl(ctx context.Context, in *gen.GetQueueUrlRequest) (*gen.GetQueueUrlResult, error) {
+	if _, err := s.lookup(ctx, in.QueueName); err != nil {
+		return nil, err
+	}
+	return &gen.GetQueueUrlResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil
+}
+
+func (s *Service) queueNames(ctx context.Context, prefix, after string, limit int) ([]string, error) {
+	account, region := scope(ctx)
+	var encoded string
+	err := s.db.QueryRowContext(ctx, `
+		SELECT json_group_array(name) FROM (
+			SELECT name FROM queues
+			WHERE account = ? AND region = ? AND substr(name, 1, length(?)) = ? AND name > ?
+			ORDER BY name LIMIT ?
+		)`, account, region, prefix, prefix, after, limit).Scan(&encoded)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	_ = json.Unmarshal([]byte(encoded), &names) // SQLite produced this JSON from text values.
+	return names, nil
+}
+
+// ListQueues lists queues in name order, in pages if MaxResults is set.
+func (s *Service) ListQueues(ctx context.Context, in *gen.ListQueuesRequest) (*gen.ListQueuesResult, error) {
+	limit := maxListResults
+	if in.MaxResults != nil {
+		limit = int(*in.MaxResults)
+		if limit < 1 || limit > maxListResults {
+			return nil, awsjson.InvalidParameter("MaxResults must be between 1 and 1000")
+		}
+	}
+	names, err := s.queueNames(ctx, in.QueueNamePrefix, in.NextToken, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	out := &gen.ListQueuesResult{}
+	if len(names) > limit {
+		names = names[:limit]
+		if in.MaxResults != nil {
+			out.NextToken = names[limit-1]
+		}
+	}
+	for _, name := range names {
+		out.QueueUrls = append(out.QueueUrls, queueURL(ctx, name))
+	}
+	return out, nil
+}
+
+// DeleteQueue deletes a queue and its messages.
+func (s *Service) DeleteQueue(ctx context.Context, in *gen.DeleteQueueRequest) (*gen.Unit, error) {
+	q, err := s.lookup(ctx, in.QueueUrl)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM queues WHERE id = ?`, q.id); err != nil {
+		return nil, err
+	}
+	return &gen.Unit{}, nil
+}
+
+// PurgeQueue deletes all messages in a queue.
+func (s *Service) PurgeQueue(ctx context.Context, in *gen.PurgeQueueRequest) (*gen.Unit, error) {
+	q, err := s.lookup(ctx, in.QueueUrl)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE queue_id = ?`, q.id); err != nil {
+		return nil, err
+	}
+	return &gen.Unit{}, nil
+}
+
+func checksum(body string) string {
+	sum := md5.Sum([]byte(body)) //nolint:gosec // Required by the SQS API, not used for security.
+	return hex.EncodeToString(sum[:])
+}
+
+// SendMessage stores a message. It's committed before the client gets its response.
+func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (*gen.SendMessageResult, error) {
+	switch {
+	case len(in.MessageAttributes) > 0, len(in.MessageSystemAttributes) > 0:
+		return nil, awsjson.Unsupported("Message attributes")
+	case in.MessageGroupId != "", in.MessageDeduplicationId != "":
+		return nil, awsjson.Unsupported("Message groups and deduplication")
+	}
+	q, err := s.lookup(ctx, in.QueueUrl)
+	if err != nil {
+		return nil, err
+	}
+	delay := q.delay
+	if in.DelaySeconds != nil {
+		delay = *in.DelaySeconds
+		if err := inRange("DelaySeconds", delay, maxDelay); err != nil {
+			return nil, err
+		}
+	}
+	id, sum := rand.Text(), checksum(in.MessageBody)
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO messages (queue_id, id, body, md5, visible_at) VALUES (?, ?, ?, ?, ?)`,
+		q.id, id, in.MessageBody, sum, s.nowMillis()+int64(delay)*1000)
+	if err != nil {
+		return nil, err
+	}
+	return &gen.SendMessageResult{MessageId: id, MD5OfMessageBody: sum}, nil
+}
+
+type readyMessage struct {
+	seq int64
+	msg gen.Message
+}
+
+func selectReady(ctx context.Context, tx *sql.Tx, queueID, now int64, limit int32) ([]readyMessage, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT seq, id, body, md5 FROM messages
+		WHERE queue_id = ? AND visible_at <= ? ORDER BY seq LIMIT ?`, queueID, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ready []readyMessage
+	for rows.Next() {
+		var m readyMessage
+		if err := rows.Scan(&m.seq, &m.msg.MessageId, &m.msg.Body, &m.msg.MD5OfBody); err != nil {
+			return nil, err
+		}
+		ready = append(ready, m)
+	}
+	return ready, rows.Err()
+}
+
+// ReceiveMessage returns ready messages and hides them for the visibility timeout. The
+// selection and the update share a transaction, so a message can't go to two callers.
+func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequest) (*gen.ReceiveMessageResult, error) {
+	limit := int32(1)
+	if in.MaxNumberOfMessages != nil {
+		limit = *in.MaxNumberOfMessages
+		if limit < 1 || limit > maxReceive {
+			return nil, awsjson.InvalidParameter("MaxNumberOfMessages must be between 1 and 10")
+		}
+	}
+	q, err := s.lookup(ctx, in.QueueUrl)
+	if err != nil {
+		return nil, err
+	}
+	visibility := q.visibility
+	if in.VisibilityTimeout != nil {
+		visibility = *in.VisibilityTimeout
+		if err := inRange("VisibilityTimeout", visibility, maxVisibility); err != nil {
+			return nil, err
+		}
+	}
+	out := &gen.ReceiveMessageResult{}
+	now := s.nowMillis()
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		ready, err := selectReady(ctx, tx, q.id, now, limit)
+		if err != nil {
+			return err
+		}
+		for _, m := range ready {
+			m.msg.ReceiptHandle = rand.Text()
+			_, err := tx.ExecContext(ctx,
+				`UPDATE messages SET receipt = ?, visible_at = ?, receive_count = receive_count + 1 WHERE seq = ?`,
+				m.msg.ReceiptHandle, now+int64(visibility)*1000, m.seq)
+			if err != nil {
+				return err
+			}
+			out.Messages = append(out.Messages, m.msg)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DeleteMessage deletes a received message. As on AWS, deleting one that's already
+// gone succeeds, but a malformed receipt handle is an error.
+func (s *Service) DeleteMessage(ctx context.Context, in *gen.DeleteMessageRequest) (*gen.Unit, error) {
+	q, err := s.lookup(ctx, in.QueueUrl)
+	if err != nil {
+		return nil, err
+	}
+	if !validReceipt.MatchString(in.ReceiptHandle) {
+		return nil, gen.NewReceiptHandleIsInvalidError("The receipt handle isn't valid")
+	}
+	_, err = s.db.ExecContext(ctx, `DELETE FROM messages WHERE queue_id = ? AND receipt = ?`, q.id, in.ReceiptHandle)
+	if err != nil {
+		return nil, err
+	}
+	return &gen.Unit{}, nil
+}

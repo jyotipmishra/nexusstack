@@ -1,0 +1,36 @@
+# NexusStack core mode: no Docker socket access.
+# Planned configuration. The image doesn't exist until the first release.
+name: nexusstack
+
+services:
+  nexus:
+    image: ${NEXUS_IMAGE:-ghcr.io/jyotipmishra/nexusstack:0.1.0}
+    restart: unless-stopped
+    ports:
+      # Published on loopback only, so other machines can't reach it.
+      - "127.0.0.1:4750:4750" # AWS APIs
+      - "127.0.0.1:4751:4751" # Admin API and dashboard
+    environment:
+      NEXUS_BIND_MODE: container
+      NEXUS_PROFILE: ${NEXUS_PROFILE:-dev}
+    volumes:
+      - nexus-data:/var/lib/nexus
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    mem_limit: ${NEXUS_MEMORY:-2g}
+    healthcheck:
+      test: ["CMD", "nexus", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  nexus-data:

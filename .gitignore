@@ -1,0 +1,6 @@
+cov/
+*.test
+*.out
+.DS_Store
+# The original blueprint stays out of version control, which keeps it private if this repo goes public.
+*.docx

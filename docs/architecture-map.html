@@ -1,0 +1,344 @@
+<title>NexusStack Architecture Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a single reading column; diagrams run full column width and scroll inside their own box on phones. */
+:root {
+  --bg: #f6f9fc; --panel: #ffffff; --raised: #eef3f9; --line: #cfdbe8; --fg: #1b2a3d; --muted: #566579;
+  --accent: #1f6bc4; --accent-soft: #e6f0fb; --accent-fg: #17569f; --warn: #8a5a08; --warn-soft: #fbf1dd;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121a17; --panel: #18221e; --raised: #202c27; --line: #35453e; --fg: #dce7e1; --muted: #9dafa6;
+  --accent: #70c59a; --accent-soft: #20392d; --accent-fg: #93d8b4; --warn: #e2bb6f; --warn-soft: #362d1b; color-scheme: dark;
+} }
+:root[data-theme="dark"] {
+  --bg: #121a17; --panel: #18221e; --raised: #202c27; --line: #35453e; --fg: #dce7e1; --muted: #9dafa6;
+  --accent: #70c59a; --accent-soft: #20392d; --accent-fg: #93d8b4; --warn: #e2bb6f; --warn-soft: #362d1b; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 16px; line-height: 1.55; }
+.page { max-width: 1080px; margin: 0 auto; padding-block: 40px 72px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 44px; }
+header { display: flex; flex-direction: column; gap: 10px; }
+h1 { margin: 0; font-size: 34px; line-height: 1.15; font-weight: 600; text-wrap: balance; }
+h2 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 600; text-wrap: balance; }
+h3 { margin: 0; font-size: 16px; font-weight: 600; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--accent-fg); }
+.lede { font-size: 18px; color: var(--muted); }
+section { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+figcaption { font-size: 14px; color: var(--muted); max-width: 76ch; }
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.scroll svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--fg); }
+.banner { padding: 10px 14px; border-radius: 8px; background: var(--warn-soft); font-size: 14px; max-width: 76ch; }
+
+/* Diagram classes */
+.b { fill: var(--panel); stroke: var(--line); stroke-width: 1.2; }
+.zone { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+.edge { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 5; }
+.soft { fill: var(--raised); stroke: var(--line); stroke-width: 1; }
+.hot { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+.later { fill: none; stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 5 5; }
+.ln { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.ln-hot { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+.ln-direct { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.head { fill: var(--muted); }
+.head-hot { fill: var(--accent); }
+svg text { font-family: var(--sans); font-size: 13px; fill: var(--fg); }
+svg .t { font-weight: 600; }
+svg .s { font-size: 12px; fill: var(--muted); }
+svg .m { font-family: var(--mono); font-size: 11.5px; fill: var(--muted); }
+svg .a { fill: var(--accent-fg); font-weight: 600; }
+svg .c { text-anchor: middle; }
+
+/* Install steps */
+.steps { display: flex; flex-direction: column; gap: 22px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 4px 12px; }
+.steps > li::before { content: counter(step); grid-row: 1 / span 3; width: 28px; height: 28px; border-radius: 50%; background: var(--accent-soft); color: var(--accent-fg); display: grid; place-items: center; font-weight: 600; font-size: 14px; font-variant-numeric: tabular-nums; }
+.steps > li > * { grid-column: 2; min-width: 0; }
+.code { position: relative; margin-top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+.code pre { margin: 0; padding: 12px 76px 12px 14px; overflow-x: auto; font-family: var(--mono); font-size: 13px; line-height: 1.6; }
+.copy { position: absolute; top: 6px; right: 6px; min-height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+.copy:hover { border-color: var(--accent); }
+.copy:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rule-table { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 14px; }
+th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+td code { font-family: var(--mono); font-size: 12.5px; }
+@media (max-width: 480px) { h1 { font-size: 28px; } }
+</style>
+
+<div class="page">
+<header>
+  <h1>NexusStack Architecture Map</h1>
+  <p class="lede">How requests travel, how services trigger each other, and how it all runs on your machine with Docker.</p>
+  <p class="banner"><b>This is the planned design, and it's being built.</b> Today, core mode and part of SQS work when built from source. No image is published yet, and the other services and commands shown here are still to come.</p>
+</header>
+
+<section>
+  <h2>How the whole system fits together</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1040 700" role="img" aria-label="Clients on the developer's machine reach the nexus container through loopback-only ports. Requests pass through ingress and the AWS provider pack to a provider-neutral kernel, which stores state on a volume. Only a guard sidecar talks to the Docker socket, and it starts Lambda, database and ECS containers.">
+      <defs>
+        <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+        <marker id="arwh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-hot" d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <rect class="edge" x="10" y="10" width="1020" height="680" rx="12"/>
+      <text class="s" x="26" y="32">Your machine</text>
+
+      <rect class="b" x="70" y="46" width="170" height="44" rx="7"/><text class="c" x="155" y="73">AWS SDK and CLI</text>
+      <rect class="b" x="260" y="46" width="170" height="44" rx="7"/><text class="c" x="345" y="73">Terraform, CDK, tests</text>
+      <rect class="b" x="510" y="46" width="170" height="44" rx="7"/><text class="c" x="595" y="73">Browser dashboard</text>
+      <path class="ln" d="M155 90V172" marker-end="url(#arw)"/>
+      <path class="ln" d="M345 90V172" marker-end="url(#arw)"/>
+      <path class="ln" d="M595 90V172" marker-end="url(#arw)"/>
+      <text class="m" x="165" y="125">127.0.0.1:4750</text>
+      <text class="m" x="605" y="125">127.0.0.1:4751</text>
+
+      <rect class="zone" x="40" y="140" width="670" height="440" rx="10"/>
+      <text class="t" x="56" y="161">nexus container</text>
+      <rect class="soft" x="60" y="172" width="420" height="40" rx="6"/><text class="c" x="270" y="197">Ingress: TLS, Host and Origin checks, limits</text>
+      <rect class="soft" x="500" y="172" width="190" height="40" rx="6"/><text class="c" x="595" y="197">Admin API: token required</text>
+      <path class="ln" d="M270 212V236" marker-end="url(#arw)"/>
+      <path class="ln" d="M537 212V250H530" marker-end="url(#arw)"/>
+
+      <rect class="b" x="60" y="236" width="470" height="178" rx="8"/>
+      <text class="t" x="72" y="257">AWS provider pack</text>
+      <text class="s" x="72" y="277">Decode → Authenticate → Check IAM → Service logic → Encode</text>
+      <rect class="soft" x="72" y="290" width="104" height="32" rx="5"/><text class="c" x="124" y="311">STS</text>
+      <rect class="soft" x="184" y="290" width="104" height="32" rx="5"/><text class="c" x="236" y="311">IAM</text>
+      <rect class="soft" x="296" y="290" width="104" height="32" rx="5"/><text class="c" x="348" y="311">S3</text>
+      <rect class="soft" x="408" y="290" width="104" height="32" rx="5"/><text class="c" x="460" y="311">SQS</text>
+      <rect class="soft" x="72" y="330" width="104" height="32" rx="5"/><text class="c" x="124" y="351">DynamoDB</text>
+      <rect class="soft" x="184" y="330" width="104" height="32" rx="5"/><text class="c" x="236" y="351">SNS</text>
+      <rect class="soft" x="296" y="330" width="104" height="32" rx="5"/><text class="c" x="348" y="351">Lambda</text>
+      <rect class="soft" x="408" y="330" width="104" height="32" rx="5"/><text class="c" x="460" y="351">EventBridge</text>
+      <rect class="soft" x="72" y="370" width="104" height="32" rx="5"/><text class="c" x="124" y="391">CloudWatch</text>
+      <rect class="soft" x="184" y="370" width="104" height="32" rx="5"/><text class="c" x="236" y="391">API Gateway</text>
+      <rect class="soft" x="296" y="370" width="104" height="32" rx="5"/><text class="c" x="348" y="391">Step Functions</text>
+      <rect class="soft" x="408" y="370" width="104" height="32" rx="5"/><text class="c" x="460" y="391">Cognito</text>
+
+      <rect class="later" x="545" y="236" width="145" height="84" rx="8"/><text class="c t" x="617" y="273">GCP pack</text><text class="c s" x="617" y="292">Later</text>
+      <rect class="later" x="545" y="330" width="145" height="84" rx="8"/><text class="c t" x="617" y="367">Azure pack</text><text class="c s" x="617" y="386">Later</text>
+
+      <path class="ln" d="M295 414V438" marker-end="url(#arw)"/>
+      <path class="ln-direct" d="M617 414V438" marker-end="url(#arw)"/>
+
+      <rect class="hot" x="60" y="438" width="630" height="124" rx="8"/>
+      <text class="t" x="72" y="459">Kernel: shared by every cloud</text>
+      <rect class="b" x="72" y="470" width="140" height="32" rx="5"/><text class="c" x="142" y="491">Metadata store</text>
+      <rect class="b" x="220" y="470" width="140" height="32" rx="5"/><text class="c" x="290" y="491">Blob store</text>
+      <rect class="b" x="368" y="470" width="140" height="32" rx="5"/><text class="c" x="438" y="491">Event bus, outbox</text>
+      <rect class="b" x="516" y="470" width="140" height="32" rx="5"/><text class="c" x="586" y="491">Scheduler</text>
+      <rect class="b" x="72" y="512" width="140" height="32" rx="5"/><text class="c" x="142" y="533">Telemetry</text>
+      <rect class="b" x="220" y="512" width="140" height="32" rx="5"/><text class="c" x="290" y="533">Snapshots</text>
+      <rect class="b" x="368" y="512" width="140" height="32" rx="5"/><text class="c" x="438" y="533">Policy engine</text>
+      <rect class="b" x="516" y="512" width="140" height="32" rx="5"/><text class="c" x="586" y="533">Container driver</text>
+
+      <path class="ln" d="M270 562V612" marker-end="url(#arw)"/>
+      <text class="s" x="280" y="600">persists to</text>
+      <rect class="b" x="60" y="612" width="420" height="58" rx="7"/>
+      <text class="c t" x="270" y="636">nexus-data volume</text>
+      <text class="c s" x="270" y="655">One SQLite database per service, plus file blobs</text>
+
+      <path class="ln-hot" d="M656 528H722V197H790" marker-end="url(#arwh)"/>
+      <text class="a" x="730" y="250" style="font-size:12px">filtered API</text>
+      <rect class="hot" x="790" y="170" width="200" height="54" rx="7"/>
+      <text class="c t" x="890" y="192">Guard sidecar</text>
+      <text class="c s" x="890" y="211">Rejects privileged, host mounts</text>
+      <path class="ln-hot" d="M890 224V270" marker-end="url(#arwh)"/>
+      <text class="a" x="900" y="252" style="font-size:12px">docker.sock</text>
+      <rect class="b" x="790" y="270" width="200" height="48" rx="7"/><text class="c" x="890" y="299">Docker daemon</text>
+      <path class="ln" d="M890 318V370" marker-end="url(#arw)"/>
+      <text class="s" x="900" y="349">starts</text>
+      <rect class="zone" x="790" y="370" width="200" height="186" rx="8"/>
+      <text class="s" x="802" y="389">nexus-runtime network</text>
+      <rect class="soft" x="802" y="398" width="176" height="30" rx="5"/><text class="c" x="890" y="418">Lambda runtimes</text>
+      <rect class="soft" x="802" y="436" width="176" height="30" rx="5"/><text class="c" x="890" y="456">RDS databases</text>
+      <rect class="soft" x="802" y="474" width="176" height="30" rx="5"/><text class="c" x="890" y="494">ECS and Fargate tasks</text>
+      <rect class="later" x="802" y="512" width="176" height="30" rx="5"/><text class="c" x="890" y="532">k3s for EKS, opt-in</text>
+      <path class="ln" d="M790 552H712" marker-end="url(#arw)"/>
+      <text class="s" x="722" y="570">Runtime API</text>
+    </svg>
+    </div>
+    <figcaption>The nexus container has no access to the Docker socket. The dashboard's Admin API reaches the same service logic as SDK calls, so a dashboard edit gets the same validation and triggers the same events. Dashed outlines are later or opt-in.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>How services trigger each other</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 530" role="img" aria-label="S3, DynamoDB, SQS, SNS and EventBridge write events to an outbox. A central event dispatcher delivers them to SQS, SNS, HTTP webhooks and Lambda at least once. API Gateway and Step Functions call Lambda directly.">
+      <defs><marker id="arw2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+      <text class="s" x="30" y="24">Sources</text><text class="s" x="360" y="24">Delivery</text><text class="s" x="720" y="24">Targets</text>
+      <rect class="b" x="30" y="40" width="170" height="46" rx="7"/><text class="c" x="115" y="68">S3</text>
+      <rect class="b" x="30" y="110" width="170" height="46" rx="7"/><text class="c" x="115" y="138">DynamoDB</text>
+      <rect class="b" x="30" y="180" width="170" height="46" rx="7"/><text class="c" x="115" y="208">SQS</text>
+      <rect class="b" x="30" y="250" width="170" height="46" rx="7"/><text class="c" x="115" y="278">SNS</text>
+      <rect class="b" x="30" y="320" width="170" height="46" rx="7"/><text class="c" x="115" y="348">EventBridge</text>
+      <path class="ln" d="M200 63H360" marker-end="url(#arw2)"/><text class="s" x="212" y="56">object created</text>
+      <path class="ln" d="M200 133H360" marker-end="url(#arw2)"/><text class="s" x="212" y="126">stream record</text>
+      <path class="ln" d="M200 203H360" marker-end="url(#arw2)"/><text class="s" x="212" y="196">message ready</text>
+      <path class="ln" d="M200 273H360" marker-end="url(#arw2)"/><text class="s" x="212" y="266">published, filtered</text>
+      <path class="ln" d="M200 343H360" marker-end="url(#arw2)"/><text class="s" x="212" y="336">pattern matched</text>
+      <rect class="hot" x="360" y="40" width="200" height="326" rx="10"/>
+      <text class="c t" x="460" y="182">Event dispatcher</text>
+      <text class="c s" x="460" y="204">Reads each service's outbox</text>
+      <text class="c s" x="460" y="224">Delivers at least once</text>
+      <text class="c s" x="460" y="244">Retries, then dead-letters</text>
+      <rect class="b" x="720" y="70" width="220" height="46" rx="7"/><text class="c" x="830" y="98">SQS</text>
+      <rect class="b" x="720" y="150" width="220" height="46" rx="7"/><text class="c" x="830" y="178">SNS</text>
+      <rect class="b" x="720" y="230" width="220" height="46" rx="7"/><text class="c" x="830" y="258">HTTP webhook</text>
+      <rect class="b" x="720" y="310" width="220" height="46" rx="7"/><text class="c" x="830" y="338">Lambda</text>
+      <path class="ln" d="M560 93H720" marker-end="url(#arw2)"/><text class="s" x="575" y="86">enqueue</text>
+      <path class="ln" d="M560 173H720" marker-end="url(#arw2)"/><text class="s" x="575" y="166">publish</text>
+      <path class="ln" d="M560 253H720" marker-end="url(#arw2)"/><text class="s" x="575" y="246">POST, egress checked</text>
+      <path class="ln" d="M560 333H720" marker-end="url(#arw2)"/><text class="s" x="575" y="326">invoke</text>
+      <rect class="b" x="30" y="400" width="170" height="46" rx="7"/><text class="c" x="115" y="428">API Gateway</text>
+      <rect class="b" x="30" y="465" width="170" height="46" rx="7"/><text class="c" x="115" y="493">Step Functions</text>
+      <path class="ln-direct" d="M200 423H800V356" marker-end="url(#arw2)"/><text class="s" x="212" y="416">direct call, caller waits</text>
+      <path class="ln-direct" d="M200 488H860V356" marker-end="url(#arw2)"/><text class="s" x="212" y="481">direct call, also reaches DynamoDB, SQS, SNS</text>
+    </svg>
+    </div>
+    <figcaption>A service saves its data and its event in one transaction, so a crash can't lose the event. Delivery can repeat, as on AWS, so handlers should tolerate duplicates. Every call is also checked against IAM, and all services send logs and traces to telemetry, which CloudWatch reads.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>How Lambda runs five runtimes</h2>
+  <p>Node.js, Python, Java, Go and LLRT all use one execution path. They differ only in image and entry point.</p>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 400" role="img" aria-label="An invoke request reaches the Lambda service, which holds runtime profiles, a warm pool per function version and a Runtime API server. Node.js, Python, Java, Go and LLRT containers all poll that same Runtime API for work and post results back.">
+      <defs><marker id="arw4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker></defs>
+      <rect class="b" x="30" y="170" width="130" height="60" rx="7"/><text class="c" x="95" y="205">Invoke request</text>
+      <path class="ln" d="M160 200H230" marker-end="url(#arw4)"/>
+      <rect class="hot" x="230" y="50" width="250" height="300" rx="10"/>
+      <text class="c t" x="355" y="80">Lambda service</text>
+      <rect class="b" x="250" y="100" width="210" height="64" rx="6"/><text class="c" x="355" y="128">Runtime profiles</text><text class="c s" x="355" y="147">Image and entry point rules</text>
+      <rect class="b" x="250" y="178" width="210" height="64" rx="6"/><text class="c" x="355" y="206">Warm pool</text><text class="c s" x="355" y="225">Per function version</text>
+      <rect class="b" x="250" y="256" width="210" height="64" rx="6"/><text class="c" x="355" y="284">Runtime API server</text><text class="c s" x="355" y="303">One invocation at a time</text>
+      <path class="ln" d="M630 288H480" marker-end="url(#arw4)"/>
+      <text class="s" x="498" y="264">polls for work,</text>
+      <text class="s" x="498" y="280">posts the result</text>
+      <path class="ln" d="M630 56V344"/>
+      <path class="ln" d="M680 56H630M680 128H630M680 200H630M680 272H630M680 344H630"/>
+      <rect class="b" x="680" y="30" width="290" height="52" rx="7"/><text class="t" x="696" y="52">Node.js</text><text class="m" x="696" y="71">lambda/nodejs:22, lambda/nodejs:24</text>
+      <rect class="b" x="680" y="102" width="290" height="52" rx="7"/><text class="t" x="696" y="124">Python</text><text class="m" x="696" y="143">lambda/python:3.13</text>
+      <rect class="b" x="680" y="174" width="290" height="52" rx="7"/><text class="t" x="696" y="196">Java</text><text class="m" x="696" y="215">lambda/java:21</text>
+      <rect class="b" x="680" y="246" width="290" height="52" rx="7"/><text class="t" x="696" y="268">Go</text><text class="m" x="696" y="287">provided:al2023 + your bootstrap</text>
+      <rect class="b" x="680" y="318" width="290" height="52" rx="7"/><text class="t" x="696" y="340">LLRT</text><text class="m" x="696" y="359">provided:al2023 + LLRT bootstrap</text>
+    </svg>
+    </div>
+    <figcaption>Every container gets a read-only filesystem with a writable /tmp, resource limits, and an endpoint that keeps its SDK calls inside NexusStack. Go and LLRT deploy the same way they do on real AWS, as custom runtimes.</figcaption>
+  </figure>
+  <div class="rule-table">
+    <table>
+      <thead><tr><th>Runtime</th><th>Set Runtime to</th><th>Handler</th><th>Note</th></tr></thead>
+      <tbody>
+        <tr><td>Node.js 22</td><td><code>nodejs22.x</code></td><td><code>index.handler</code></td><td>CommonJS or ES modules</td></tr>
+        <tr><td>Node.js 24</td><td><code>nodejs24.x</code></td><td><code>index.handler</code></td><td>No callback-style handlers, as on AWS</td></tr>
+        <tr><td>Python</td><td><code>python3.13</code></td><td><code>app.handler</code></td><td>Native packages must match the architecture</td></tr>
+        <tr><td>Java</td><td><code>java21</code></td><td><code>com.example.Handler::handleRequest</code></td><td>Slowest cold start, so warm reuse helps most</td></tr>
+        <tr><td>Go</td><td><code>provided.al2023</code></td><td>Not used</td><td>Package a compiled binary named <code>bootstrap</code></td></tr>
+        <tr><td>LLRT</td><td><code>provided.al2023</code></td><td><code>index.handler</code></td><td>Experimental upstream, with partial Node.js API support</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>Two ways to run it in Docker</h2>
+  <p>Core mode is the default because it needs no access to the Docker socket. Add the full setup only when you need Lambda, RDS or ECS.</p>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 300" role="img" aria-label="In core mode the nexus container and its volume run with no connection to the Docker daemon. In full mode nexus reaches the daemon only through a guard sidecar, which holds the socket and starts Lambda and database containers that call back to nexus.">
+      <defs>
+        <marker id="arw3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" d="M0 0L10 5L0 10z"/></marker>
+        <marker id="arw3h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-hot" d="M0 0L10 5L0 10z"/></marker>
+      </defs>
+      <rect class="zone" x="10" y="10" width="390" height="280" rx="10"/>
+      <text class="t" x="28" y="36">Core: S3, SQS, DynamoDB and others</text>
+      <rect class="b" x="40" y="70" width="150" height="56" rx="7"/><text class="c" x="115" y="103">nexus</text>
+      <rect class="b" x="240" y="70" width="130" height="56" rx="7"/><text class="c s" x="305" y="103">Docker daemon</text>
+      <text class="c s" x="215" y="94">no link</text>
+      <rect class="b" x="40" y="195" width="150" height="56" rx="7"/><text class="c" x="115" y="228">nexus-data</text>
+      <path class="ln" d="M115 126V195" marker-end="url(#arw3)"/><text class="s" x="125" y="165">state</text>
+      <rect class="zone" x="420" y="10" width="570" height="280" rx="10"/>
+      <text class="t" x="438" y="36">Full: adds Lambda, RDS and ECS</text>
+      <rect class="b" x="445" y="70" width="130" height="56" rx="7"/><text class="c" x="510" y="103">nexus</text>
+      <rect class="hot" x="645" y="70" width="130" height="56" rx="7"/><text class="c t" x="710" y="103">guard</text>
+      <rect class="b" x="840" y="70" width="130" height="56" rx="7"/><text class="c" x="905" y="103">Docker daemon</text>
+      <path class="ln-hot" d="M575 88H645" marker-end="url(#arw3h)"/><text class="a c" x="610" y="80" style="font-size:12px">filtered</text>
+      <path class="ln-hot" d="M775 98H840" marker-end="url(#arw3h)"/><text class="a c" x="807" y="90" style="font-size:12px">socket</text>
+      <rect class="b" x="445" y="195" width="130" height="56" rx="7"/><text class="c" x="510" y="228">nexus-data</text>
+      <path class="ln" d="M510 126V195" marker-end="url(#arw3)"/><text class="s" x="520" y="165">state</text>
+      <rect class="soft" x="810" y="195" width="160" height="56" rx="7"/><text class="c" x="890" y="222">Lambda, RDS, ECS</text><text class="c s" x="890" y="240">resource limits on</text>
+      <path class="ln" d="M905 126V195" marker-end="url(#arw3)"/><text class="s" x="915" y="165">starts</text>
+      <path class="ln" d="M810 223H610V110H575" marker-end="url(#arw3)"/><text class="s" x="622" y="215">Runtime API</text>
+    </svg>
+    </div>
+    <figcaption>The guard is the only difference that matters for security. It holds the socket and refuses unsafe container requests, so a bug in nexus can't simply start a privileged container.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>Install and launch</h2>
+  <p>You need Docker Desktop, or Docker Engine with the Compose plugin. The full file and more detail are in <code>docs/INSTALL.md</code>.</p>
+  <ol class="steps">
+    <li><h3>Start NexusStack</h3><p>Downloads the image and starts the core services on this machine only.</p>
+      <div class="code"><button type="button" class="copy">Copy</button><pre>mkdir nexusstack &amp;&amp; cd nexusstack
+curl -fsSLO https://YOUR_RELEASE_HOST/compose.yaml
+docker compose up -d</pre></div></li>
+    <li><h3>Check that it's healthy</h3><p>The status should show <code>healthy</code> within a few seconds.</p>
+      <div class="code"><button type="button" class="copy">Copy</button><pre>docker compose ps
+docker compose exec nexus nexus doctor</pre></div></li>
+    <li><h3>Point your tools at it</h3><p>These are dummy credentials. Always pass <code>--endpoint-url</code> to the AWS CLI: version 1.46.1 ignored the <code>AWS_ENDPOINT_URL</code> variable in testing and called real AWS.</p>
+      <div class="code"><button type="button" class="copy">Copy</button><pre>export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+export AWS_DEFAULT_REGION=us-east-1
+
+aws --endpoint-url http://localhost:4750 sqs create-queue --queue-name demo
+aws --endpoint-url http://localhost:4750 sqs list-queues</pre></div></li>
+    <li><h3>Open the dashboard</h3><p>This prints a one-time sign-in link for <code>http://localhost:4751</code>.</p>
+      <div class="code"><button type="button" class="copy">Copy</button><pre>docker compose exec nexus nexus ui</pre></div></li>
+    <li><h3>Add Lambda, RDS and ECS when you need them</h3><p>This also starts the guard, which is given access to the Docker socket.</p>
+      <div class="code"><button type="button" class="copy">Copy</button><pre>docker compose -f compose.yaml -f compose.containers.yaml up -d</pre></div></li>
+  </ol>
+</section>
+
+<section>
+  <h2>Everyday commands</h2>
+  <div class="rule-table">
+    <table>
+      <thead><tr><th>To do this</th><th>Run this</th><th>Your data</th></tr></thead>
+      <tbody>
+        <tr><td>Pause it</td><td><code>docker compose stop</code></td><td>Kept</td></tr>
+        <tr><td>Remove the containers</td><td><code>docker compose down</code></td><td>Kept in the volume</td></tr>
+        <tr><td>Upgrade</td><td><code>docker compose pull &amp;&amp; docker compose up -d</code></td><td>Kept, with a backup before migration</td></tr>
+        <tr><td>Save a snapshot</td><td><code>docker compose exec nexus nexus snapshot save demo</code></td><td>Copied to a snapshot</td></tr>
+        <tr><td>Delete everything</td><td><code>docker compose down -v</code></td><td><b>Permanently deleted</b></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>See the <a href="https://claude.ai/artifact/Y6CgtYUQfTjhQhcP78fhUE">dashboard design</a> for both themes.</p>
+</section>
+</div>
+
+<script>
+document.querySelectorAll('.copy').forEach(function (button) {
+  button.addEventListener('click', function () {
+    var pre = button.parentElement.querySelector('pre');
+    var done = function (label) { button.textContent = label; setTimeout(function () { button.textContent = 'Copy'; }, 1500); };
+    var select = function () { var r = document.createRange(); r.selectNodeContents(pre); var s = getSelection(); s.removeAllRanges(); s.addRange(r); done('Selected'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(pre.textContent).then(function () { done('Copied'); }, select);
+    } else { select(); }
+  });
+});
+</script>

@@ -1,0 +1,417 @@
+// Package codegen turns a Smithy JSON model into Go types, an operation table and
+// tests. People write service behavior only, so hundreds of operations stay maintainable.
+package codegen
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"go/format"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+const (
+	unitShape     = "smithy.api#Unit"
+	traitRequired = "smithy.api#required"
+)
+
+type member struct {
+	Target string                     `json:"target"`
+	Traits map[string]json.RawMessage `json:"traits"`
+}
+
+type ref struct {
+	Target string `json:"target"`
+}
+
+type shape struct {
+	Type       string                     `json:"type"`
+	Members    map[string]member          `json:"members"`
+	Member     member                     `json:"member"`
+	Key        member                     `json:"key"`
+	Value      member                     `json:"value"`
+	Operations []ref                      `json:"operations"`
+	Input      ref                        `json:"input"`
+	Output     ref                        `json:"output"`
+	Errors     []ref                      `json:"errors"`
+	Traits     map[string]json.RawMessage `json:"traits"`
+}
+
+type model struct {
+	Shapes map[string]shape `json:"shapes"`
+}
+
+// Files holds generated source, keyed by file name.
+type Files map[string][]byte
+
+type gen struct {
+	m       model
+	pkg     string
+	service shape
+	id      string
+	ops     []string
+	inputs  []string
+	structs []string
+	errs    []string
+}
+
+// Generate produces the Go package for the service in a Smithy JSON model.
+func Generate(modelJSON []byte, pkg string) (Files, error) {
+	g := &gen{pkg: pkg}
+	if err := json.Unmarshal(modelJSON, &g.m); err != nil {
+		return nil, fmt.Errorf("parse model: %w", err)
+	}
+	if err := g.index(); err != nil {
+		return nil, err
+	}
+	files := Files{}
+	// Types come first: they validate every shape the later steps rely on, and a fixed
+	// order means the same model always gives the same result.
+	for _, step := range []struct {
+		name  string
+		build func() (string, error)
+	}{
+		{"types_gen.go", g.types},
+		{"ops_gen.go", g.operations},
+		{"gen_gen_test.go", g.tests},
+	} {
+		src, err := step.build()
+		if err != nil {
+			return nil, err
+		}
+		out, err := format.Source([]byte(src))
+		if err != nil {
+			return nil, fmt.Errorf("format %s: %w", step.name, err)
+		}
+		files[step.name] = out
+	}
+	return files, nil
+}
+
+func short(id string) string {
+	_, name, _ := strings.Cut(id, "#")
+	return name
+}
+
+func export(name string) string {
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// index finds the single service and records its operations and shapes.
+func (g *gen) index() error {
+	for _, id := range sortedKeys(g.m.Shapes) {
+		s := g.m.Shapes[id]
+		switch {
+		case s.Type == "service" && g.id != "":
+			return errors.New("model defines more than one service")
+		case s.Type == "service":
+			g.id, g.service = id, s
+		case s.Type == "structure" && hasTrait(s, "smithy.api#error"):
+			g.errs = append(g.errs, id)
+			g.structs = append(g.structs, id)
+		case s.Type == "structure":
+			g.structs = append(g.structs, id)
+		}
+	}
+	if g.id == "" {
+		return errors.New("model defines no service")
+	}
+	if _, ok := g.service.Traits["aws.protocols#awsJson1_0"]; !ok {
+		return errors.New("only the awsJson1_0 protocol is supported so far")
+	}
+	for _, op := range g.service.Operations {
+		s, ok := g.m.Shapes[op.Target]
+		if !ok || s.Type != "operation" {
+			return fmt.Errorf("operation %s isn't defined", op.Target)
+		}
+		g.ops = append(g.ops, op.Target)
+		if !slices.Contains(g.inputs, s.Input.Target) {
+			g.inputs = append(g.inputs, s.Input.Target)
+		}
+	}
+	sort.Strings(g.ops)
+	sort.Strings(g.inputs)
+	return nil
+}
+
+func hasTrait(s shape, trait string) bool {
+	_, ok := s.Traits[trait]
+	return ok
+}
+
+// goType returns the Go type for a shape. Scalars and nested structures are pointers
+// where they're optional, so an absent member stays absent on the wire.
+func (g *gen) goType(id string, optional bool) (string, error) {
+	s, ok := g.m.Shapes[id]
+	if !ok {
+		return "", fmt.Errorf("shape %s isn't defined", id)
+	}
+	ptr := ""
+	if optional {
+		ptr = "*"
+	}
+	switch s.Type {
+	case "string", "enum":
+		return "string", nil
+	case "integer":
+		return ptr + "int32", nil
+	case "long":
+		return ptr + "int64", nil
+	case "boolean":
+		return ptr + "bool", nil
+	case "blob":
+		return "[]byte", nil
+	case "structure":
+		return ptr + short(id), nil
+	case "list":
+		elem, err := g.goType(s.Member.Target, false)
+		if err != nil {
+			return "", err
+		}
+		return "[]" + elem, nil
+	case "map":
+		val, err := g.goType(s.Value.Target, false)
+		if err != nil {
+			return "", err
+		}
+		return "map[string]" + val, nil
+	}
+	return "", fmt.Errorf("shape %s has unsupported type %q", id, s.Type)
+}
+
+func header(pkg string) string {
+	return "// Code generated by nexus-codegen. DO NOT EDIT.\n\npackage " + pkg + "\n\n"
+}
+
+func (g *gen) types() (string, error) {
+	var b strings.Builder
+	b.WriteString(header(g.pkg))
+	b.WriteString("// Unit is an empty input or output.\ntype Unit struct{}\n\n")
+	for _, id := range g.structs {
+		fmt.Fprintf(&b, "// %s is the Smithy shape %s.\ntype %s struct {\n", short(id), id, short(id))
+		for _, name := range sortedKeys(g.m.Shapes[id].Members) {
+			typ, err := g.goType(g.m.Shapes[id].Members[name].Target, true)
+			if err != nil {
+				return "", err
+			}
+			fmt.Fprintf(&b, "%s %s `json:%s`\n", export(name), typ, strconv.Quote(name+",omitempty"))
+		}
+		b.WriteString("}\n\n")
+	}
+	return b.String(), nil
+}
+
+func outputType(s shape) string {
+	if s.Output.Target == unitShape {
+		return "Unit"
+	}
+	return short(s.Output.Target)
+}
+
+func (g *gen) operations() (string, error) {
+	var b strings.Builder
+	b.WriteString(header(g.pkg))
+	b.WriteString("import (\n\"context\"\n\n\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson\"\n)\n\n")
+	var sig struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(g.service.Traits["aws.auth#sigv4"], &sig); err != nil {
+		return "", fmt.Errorf("read the sigv4 signing name: %w", err)
+	}
+	fmt.Fprintf(&b, "// TargetPrefix is the X-Amz-Target prefix and SigningName the SigV4 service name.\nconst (\nTargetPrefix = %q\nSigningName = %q\n)\n\n", short(g.id), sig.Name)
+
+	b.WriteString("// Handler is implemented by the hand-written service.\ntype Handler interface {\n")
+	for _, id := range g.ops {
+		s := g.m.Shapes[id]
+		fmt.Fprintf(&b, "%s(context.Context, *%s) (*%s, error)\n", short(id), short(s.Input.Target), outputType(s))
+	}
+	b.WriteString("}\n\n// Unimplemented answers every operation with a clear error. Embed it in a service,\n// then override the operations that service supports.\ntype Unimplemented struct{}\n\n")
+	for _, id := range g.ops {
+		s := g.m.Shapes[id]
+		fmt.Fprintf(&b, "// %s isn't implemented.\nfunc (Unimplemented) %s(context.Context, *%s) (*%s, error) {\nreturn nil, awsjson.NotImplemented(%q, %q)\n}\n\n",
+			short(id), short(id), short(s.Input.Target), outputType(s), short(g.id), short(id))
+	}
+	b.WriteString("// Operations returns the dispatch table for a Handler.\nfunc Operations(h Handler) map[string]awsjson.Operation {\nreturn map[string]awsjson.Operation{\n")
+	for _, id := range g.ops {
+		fmt.Fprintf(&b, "%q: awsjson.Op(h.%s),\n", short(id), short(id))
+	}
+	b.WriteString("}\n}\n\n")
+
+	for _, id := range g.inputs {
+		b.WriteString(g.validate(id))
+	}
+	for _, id := range g.errs {
+		code, err := errorInfo(g.m.Shapes[id])
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", id, err)
+		}
+		fmt.Fprintf(&b, "// New%sError returns the %s error.\nfunc New%sError(message string) *awsjson.Error {\nreturn &awsjson.Error{Type: %q, QueryCode: %q, Status: %d, Message: message}\n}\n\n",
+			short(id), short(id), short(id), id, code.Code, code.Status)
+	}
+	return b.String(), nil
+}
+
+// zeroCheck returns the condition that's true when a required member is absent.
+func (g *gen) zeroCheck(field, target string) string {
+	if t := g.m.Shapes[target].Type; t == "string" || t == "enum" {
+		return "v." + field + ` == ""`
+	}
+	return "v." + field + " == nil"
+}
+
+func (g *gen) validate(id string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "// Validate checks that required members are present.\nfunc (v *%s) Validate() error {\n", short(id))
+	for _, name := range sortedKeys(g.m.Shapes[id].Members) {
+		m := g.m.Shapes[id].Members[name]
+		if _, required := m.Traits[traitRequired]; required {
+			fmt.Fprintf(&b, "if %s {\nreturn awsjson.MissingParameter(%q)\n}\n", g.zeroCheck(export(name), m.Target), name)
+		}
+	}
+	b.WriteString("return nil\n}\n\n")
+	return b.String()
+}
+
+type queryError struct {
+	Code   string `json:"code"`
+	Status int    `json:"httpResponseCode"`
+}
+
+// errorInfo reads an error's legacy code and HTTP status from its traits.
+func errorInfo(s shape) (queryError, error) {
+	var q queryError
+	if raw, ok := s.Traits["aws.protocols#awsQueryError"]; ok {
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return q, fmt.Errorf("read awsQueryError: %w", err)
+		}
+	}
+	if raw, ok := s.Traits["smithy.api#httpError"]; ok {
+		if err := json.Unmarshal(raw, &q.Status); err != nil {
+			return q, fmt.Errorf("read httpError: %w", err)
+		}
+	}
+	if q.Status == 0 {
+		q.Status = 400
+		if strings.Contains(string(s.Traits["smithy.api#error"]), "server") {
+			q.Status = 500
+		}
+	}
+	return q, nil
+}
+
+// sample returns a Go expression with a value for the shape. A structure already being
+// built is left out, so recursive shapes terminate.
+func (g *gen) sample(id string, optional bool, stack []string) string {
+	s := g.m.Shapes[id]
+	switch s.Type {
+	case "string", "enum":
+		return `"x"`
+	case "integer":
+		if optional {
+			return "ptr(int32(1))"
+		}
+		return "int32(1)"
+	case "long":
+		if optional {
+			return "ptr(int64(1))"
+		}
+		return "int64(1)"
+	case "boolean":
+		if optional {
+			return "ptr(true)"
+		}
+		return "true"
+	case "blob":
+		return `[]byte("x")`
+	case "list":
+		typ, _ := g.goType(s.Member.Target, false)
+		return "[]" + typ + "{" + g.sample(s.Member.Target, false, stack) + "}"
+	case "map":
+		typ, _ := g.goType(s.Value.Target, false)
+		return `map[string]` + typ + `{"k": ` + g.sample(s.Value.Target, false, stack) + "}"
+	}
+	amp := ""
+	if optional {
+		amp = "&"
+	}
+	var b strings.Builder
+	b.WriteString(amp + short(id) + "{")
+	stack = append(stack, id)
+	for _, name := range sortedKeys(s.Members) {
+		m := s.Members[name]
+		if slices.Contains(stack, m.Target) {
+			continue
+		}
+		fmt.Fprintf(&b, "%s: %s, ", export(name), g.sample(m.Target, true, stack))
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+func (g *gen) tests() (string, error) {
+	var b strings.Builder
+	b.WriteString(header(g.pkg))
+	b.WriteString("import (\n\"context\"\n\"encoding/json\"\n\"errors\"\n\"net/http\"\n\"reflect\"\n\"testing\"\n\n\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson\"\n)\n\n")
+	b.WriteString("func ptr[T any](v T) *T { return &v }\n\n")
+
+	b.WriteString("func TestStructuresRoundTrip(t *testing.T) {\nfor name, tc := range map[string]struct{ in, out any }{\n")
+	for _, id := range g.structs {
+		fmt.Fprintf(&b, "%q: {%s, &%s{}},\n", short(id), g.sample(id, true, nil), short(id))
+	}
+	b.WriteString("} {\nraw, err := json.Marshal(tc.in)\nif err != nil {\nt.Fatalf(\"%s: %v\", name, err)\n}\nif err := json.Unmarshal(raw, tc.out); err != nil {\nt.Fatalf(\"%s: %v\", name, err)\n}\nif !reflect.DeepEqual(tc.in, tc.out) {\nt.Errorf(\"%s: got %+v, want %+v\", name, tc.out, tc.in)\n}\n}\n}\n\n")
+
+	b.WriteString("func TestEveryOperationIsUnimplementedByDefault(t *testing.T) {\nfor name, body := range map[string]any{\n")
+	for _, id := range g.ops {
+		fmt.Fprintf(&b, "%q: %s,\n", short(id), g.sample(g.m.Shapes[id].Input.Target, true, nil))
+	}
+	b.WriteString("} {\nraw, err := json.Marshal(body)\nif err != nil {\nt.Fatal(err)\n}\n_, err = Operations(Unimplemented{})[name](context.Background(), raw)\nvar e *awsjson.Error\nif !errors.As(err, &e) || e.Status != http.StatusNotImplemented {\nt.Errorf(\"%s: err = %v, want not implemented\", name, err)\n}\n}\n}\n\n")
+
+	b.WriteString("func TestRequiredMembersAreEnforced(t *testing.T) {\nfor name, tc := range map[string]struct {\nmissing interface{ Validate() error }\nwant string\n}{\n")
+	for _, id := range g.inputs {
+		for _, name := range sortedKeys(g.m.Shapes[id].Members) {
+			if _, required := g.m.Shapes[id].Members[name].Traits[traitRequired]; required {
+				fmt.Fprintf(&b, "%q: {func() *%s { v := %s; v.%s = %s; return v }(), %q},\n",
+					short(id)+"."+name, short(id), g.sample(id, true, nil), export(name), g.zeroValue(g.m.Shapes[id].Members[name].Target), name)
+			}
+		}
+	}
+	b.WriteString("} {\nvar e *awsjson.Error\nif err := tc.missing.Validate(); !errors.As(err, &e) || e.Message != awsjson.MissingParameter(tc.want).Message {\nt.Errorf(\"%s: err = %v\", name, err)\n}\n}\n}\n\n")
+
+	b.WriteString("func TestErrorsCarryTheirShape(t *testing.T) {\nfor name, tc := range map[string]struct {\nerr *awsjson.Error\nstatus int\n}{\n")
+	for _, id := range g.errs {
+		code, _ := errorInfo(g.m.Shapes[id]) // operations() has already validated these traits.
+		fmt.Fprintf(&b, "%q: {New%sError(\"m\"), %d},\n", id, short(id), code.Status)
+	}
+	b.WriteString("} {\nif tc.err.Type != name || tc.err.Status != tc.status || tc.err.Message != \"m\" {\nt.Errorf(\"%s: %+v\", name, tc.err)\n}\n}\n}\n")
+	return b.String(), nil
+}
+
+func (g *gen) zeroValue(target string) string {
+	if t := g.m.Shapes[target].Type; t == "string" || t == "enum" {
+		return `""`
+	}
+	return "nil"
+}
+
+// Render concatenates files in name order, for comparing generated output.
+func Render(f Files) []byte {
+	var b bytes.Buffer
+	for _, name := range sortedKeys(f) {
+		b.WriteString("--- " + name + "\n")
+		b.Write(f[name])
+	}
+	return b.Bytes()
+}
