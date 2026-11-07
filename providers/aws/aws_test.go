@@ -90,7 +90,7 @@ func TestAuthenticate(t *testing.T) {
 
 func TestProviderBasics(t *testing.T) {
 	p := New(Options{})
-	if p.Name() != "aws" || len(p.Services()) != 2 {
+	if p.Name() != "aws" || len(p.Services()) != 3 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}
 	w := httptest.NewRecorder()

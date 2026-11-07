@@ -9,13 +9,16 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +32,66 @@ const (
 	maxListItems = 1000
 )
 
-var timeType = reflect.TypeFor[time.Time]()
+var (
+	timeType = reflect.TypeFor[time.Time]()
+	blobType = reflect.TypeFor[Blob]()
+)
+
+// Blob is binary data. It's sent as base64 in parameters, XML and JSON alike.
+type Blob []byte
+
+// MarshalText encodes a Blob as base64.
+func (b Blob) MarshalText() ([]byte, error) {
+	return []byte(base64.StdEncoding.EncodeToString(b)), nil
+}
+
+// UnmarshalText decodes a base64 Blob.
+func (b *Blob) UnmarshalText(text []byte) error {
+	decoded, err := base64.StdEncoding.DecodeString(string(text))
+	if err != nil {
+		return err
+	}
+	*b = decoded
+	return nil
+}
+
+// Map is a map with string keys. In XML it's a list of entry elements, each holding a key
+// and a value, as AWS sends it. In parameters it's Name.entry.1.key, Name.entry.1.value.
+type Map[V any] map[string]V
+
+type mapEntry[V any] struct {
+	Key   string `xml:"key"`
+	Value V      `xml:"value"`
+}
+
+// MarshalXML writes entries in key order, so the output is the same every time.
+func (m Map[V]) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	if err := e.EncodeToken(start); err != nil {
+		return err
+	}
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if err := e.EncodeElement(mapEntry[V]{Key: k, Value: m[k]}, xml.StartElement{Name: xml.Name{Local: "entry"}}); err != nil {
+			return err
+		}
+	}
+	return e.EncodeToken(start.End())
+}
+
+// UnmarshalXML reads the entry elements MarshalXML writes.
+func (m *Map[V]) UnmarshalXML(d *xml.Decoder, start xml.StartElement) error {
+	var wrapper struct {
+		Entries []mapEntry[V] `xml:"entry"`
+	}
+	if err := d.DecodeElement(&wrapper, &start); err != nil {
+		return err
+	}
+	out := Map[V]{}
+	for _, entry := range wrapper.Entries {
+		out[entry.Key] = entry.Value
+	}
+	*m = out
+	return nil
+}
 
 // Operation decodes a request's parameters, runs it and returns the output.
 type Operation func(ctx context.Context, params url.Values) (any, error)
@@ -96,7 +158,7 @@ func hasPrefix(params url.Values, prefix string) bool {
 }
 
 func present(params url.Values, key string, t reflect.Type) bool {
-	if t.Kind() == reflect.Struct && t != timeType {
+	if (t.Kind() == reflect.Struct && t != timeType) || (t.Kind() == reflect.Map) {
 		return hasPrefix(params, key+".")
 	}
 	_, ok := params[key]
@@ -120,6 +182,13 @@ func decodeStruct(params url.Values, prefix string, v reflect.Value) error {
 
 func decodeField(params url.Values, key string, o tagOptions, f reflect.Value) error {
 	switch {
+	case f.Type() == blobType:
+		if !present(params, key, f.Type()) {
+			return nil
+		}
+		return decodeValue(params, key, f)
+	case f.Kind() == reflect.Map:
+		return decodeMap(params, key, f)
 	case f.Kind() == reflect.Slice:
 		for i := 1; present(params, o.itemKey(key, i), f.Type().Elem()); i++ {
 			if i > maxListItems {
@@ -149,10 +218,38 @@ func decodeField(params url.Values, key string, o tagOptions, f reflect.Value) e
 	return decodeValue(params, key, f)
 }
 
+func entryKey(key string, i int) string { return key + ".entry." + strconv.Itoa(i) }
+
+func decodeMap(params url.Values, key string, f reflect.Value) error {
+	for i := 1; ; i++ {
+		k, ok := params[entryKey(key, i)+".key"]
+		if !ok {
+			return nil
+		}
+		if i > maxListItems {
+			return invalid(key, fmt.Sprintf("a map of at most %d entries", maxListItems))
+		}
+		value := reflect.New(f.Type().Elem()).Elem()
+		if err := decodeValue(params, entryKey(key, i)+".value", value); err != nil {
+			return err
+		}
+		if f.IsNil() {
+			f.Set(reflect.MakeMap(f.Type()))
+		}
+		f.SetMapIndex(reflect.ValueOf(k[0]).Convert(f.Type().Key()), value)
+	}
+}
+
 // decodeValue reads one present value into v.
 func decodeValue(params url.Values, key string, v reflect.Value) error {
 	raw := params.Get(key)
 	switch {
+	case v.Type() == blobType:
+		decoded, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			return invalid(key, "base64")
+		}
+		v.SetBytes(decoded)
 	case v.Type() == timeType:
 		t, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
@@ -206,6 +303,21 @@ func encodeStruct(params url.Values, prefix string, v reflect.Value) error {
 
 func encodeField(params url.Values, key string, o tagOptions, f reflect.Value) error {
 	switch {
+	case f.Type() == blobType:
+		if f.Len() == 0 {
+			return nil
+		}
+		return encodeValue(params, key, f)
+	case f.Kind() == reflect.Map:
+		keys := f.MapKeys()
+		slices.SortFunc(keys, func(a, b reflect.Value) int { return strings.Compare(a.String(), b.String()) })
+		for i, k := range keys {
+			params.Set(entryKey(key, i+1)+".key", k.String())
+			if err := encodeValue(params, entryKey(key, i+1)+".value", f.MapIndex(k)); err != nil {
+				return err
+			}
+		}
+		return nil
 	case f.Kind() == reflect.Slice:
 		for i := range f.Len() {
 			if err := encodeValue(params, o.itemKey(key, i+1), f.Index(i)); err != nil {
@@ -226,6 +338,8 @@ func encodeField(params url.Values, key string, o tagOptions, f reflect.Value) e
 
 func encodeValue(params url.Values, key string, v reflect.Value) error {
 	switch {
+	case v.Type() == blobType:
+		params.Set(key, base64.StdEncoding.EncodeToString(v.Bytes()))
 	case v.Type() == timeType:
 		params.Set(key, v.Interface().(time.Time).UTC().Format(time.RFC3339Nano))
 	case v.Kind() == reflect.Struct:

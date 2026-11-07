@@ -50,16 +50,17 @@ type model struct {
 type Files map[string][]byte
 
 type gen struct {
-	m        model
-	pkg      string
-	protocol string // "awsjson" or "awsquery"
-	usesTime bool
-	service  shape
-	id       string
-	ops      []string
-	inputs   []string
-	structs  []string
-	errs     []string
+	m            model
+	pkg          string
+	protocol     string // "awsjson" or "awsquery"
+	usesTime     bool
+	usesQueryPkg bool
+	service      shape
+	id           string
+	ops          []string
+	inputs       []string
+	structs      []string
+	errs         []string
 }
 
 // Generate produces the Go package for the service in a Smithy JSON model.
@@ -125,7 +126,8 @@ func (g *gen) index() error {
 		case s.Type == "structure" && hasTrait(s, "smithy.api#error"):
 			g.errs = append(g.errs, id)
 			g.structs = append(g.structs, id)
-		case s.Type == "structure":
+		case s.Type == "structure", s.Type == "union":
+			// A union is generated as a structure whose members are all optional.
 			g.structs = append(g.structs, id)
 		}
 	}
@@ -182,7 +184,8 @@ func (g *gen) goType(id string, optional bool) (string, error) {
 		return ptr + "bool", nil
 	case "blob":
 		if g.protocol == "awsquery" {
-			return "", fmt.Errorf("shape %s: blobs aren't supported for awsQuery yet", id)
+			g.usesQueryPkg = true
+			return "awsquery.Blob", nil
 		}
 		return "[]byte", nil
 	case "timestamp":
@@ -192,7 +195,7 @@ func (g *gen) goType(id string, optional bool) (string, error) {
 		}
 		g.usesTime = true
 		return ptr + "time.Time", nil
-	case "structure":
+	case "structure", "union":
 		return ptr + short(id), nil
 	case "list":
 		elem, err := g.goType(s.Member.Target, false)
@@ -201,12 +204,13 @@ func (g *gen) goType(id string, optional bool) (string, error) {
 		}
 		return "[]" + elem, nil
 	case "map":
-		if g.protocol == "awsquery" {
-			return "", fmt.Errorf("shape %s: maps aren't supported for awsQuery yet", id)
-		}
 		val, err := g.goType(s.Value.Target, false)
 		if err != nil {
 			return "", err
+		}
+		if g.protocol == "awsquery" {
+			g.usesQueryPkg = true
+			return "awsquery.Map[" + val + "]", nil
 		}
 		return "map[string]" + val, nil
 	}
@@ -264,11 +268,18 @@ func (g *gen) types() (string, error) {
 		}
 		b.WriteString("}\n\n")
 	}
-	imports := ""
+	var imports []string
 	if g.usesTime {
-		imports = "import \"time\"\n\n"
+		imports = append(imports, "\"time\"")
 	}
-	return header(g.pkg) + imports + b.String(), nil
+	if g.usesQueryPkg {
+		imports = append(imports, "\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery\"")
+	}
+	block := ""
+	if len(imports) > 0 {
+		block = "import (\n" + strings.Join(imports, "\n") + "\n)\n\n"
+	}
+	return header(g.pkg) + block + b.String(), nil
 }
 
 func outputType(s shape) string {
@@ -402,6 +413,9 @@ func (g *gen) sample(id string, optional bool, stack []string) string {
 		}
 		return "true"
 	case "blob":
+		if g.protocol == "awsquery" {
+			return `awsquery.Blob("x")`
+		}
 		return `[]byte("x")`
 	case "timestamp":
 		if optional {
@@ -412,8 +426,8 @@ func (g *gen) sample(id string, optional bool, stack []string) string {
 		typ, _ := g.goType(s.Member.Target, false)
 		return "[]" + typ + "{" + g.sample(s.Member.Target, false, stack) + "}"
 	case "map":
-		typ, _ := g.goType(s.Value.Target, false)
-		return `map[string]` + typ + `{"k": ` + g.sample(s.Value.Target, false, stack) + "}"
+		typ, _ := g.goType(id, false)
+		return typ + `{"k": ` + g.sample(s.Value.Target, false, stack) + "}"
 	}
 	amp := ""
 	if optional {

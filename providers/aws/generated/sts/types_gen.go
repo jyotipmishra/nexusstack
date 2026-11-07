@@ -2,7 +2,9 @@
 
 package sts
 
-import "time"
+import (
+	"time"
+)
 
 // Unit is an empty input or output.
 type Unit struct{}

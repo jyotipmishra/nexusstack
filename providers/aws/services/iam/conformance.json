@@ -1,0 +1,274 @@
+{
+  "operations": {
+    "CreateRole": {
+      "level": "partial",
+      "gaps": "Permissions boundaries and tags are stored but not enforced. Instance profiles aren't supported.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "GetRole": {
+      "level": "partial",
+      "gaps": "RoleLastUsed isn't tracked.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "ListRoles": {
+      "level": "partial",
+      "gaps": "Paging markers are positions, so a role created or deleted between pages can shift the results.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "UpdateAssumeRolePolicy": {
+      "level": "partial",
+      "gaps": "Trust policies are validated, but not yet evaluated when a role is assumed.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "DeleteRole": {
+      "level": "partial",
+      "gaps": "Instance profiles aren't checked, because they aren't supported.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "CreatePolicy": {
+      "level": "partial",
+      "gaps": "Only the first version exists, because CreatePolicyVersion isn't supported yet.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "GetPolicy": {
+      "level": "partial",
+      "gaps": "AWS managed policies can't be read, because their documents aren't bundled yet.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "GetPolicyVersion": {
+      "level": "partial",
+      "gaps": "Only version v1 exists.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "ListPolicies": {
+      "level": "partial",
+      "gaps": "Lists customer managed policies only. Scope=AWS is rejected, and OnlyAttached and PolicyUsageFilter are ignored.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "DeletePolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "AttachRolePolicy": {
+      "level": "partial",
+      "gaps": "AWS managed policies are accepted by ARN without checking that they exist.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "DetachRolePolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "ListAttachedRolePolicies": {
+      "level": "partial",
+      "gaps": "PathPrefix is ignored.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "PutRolePolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "GetRolePolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "ListRolePolicies": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "DeleteRolePolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMRolesAndPolicies"
+      ],
+      "errorTests": [
+        "TestRoleAndPolicyErrors"
+      ]
+    },
+    "CreateUser": {
+      "level": "partial",
+      "gaps": "Permissions boundaries and tags are stored but not enforced.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "GetUser": {
+      "level": "partial",
+      "gaps": "With no UserName it always reports the account root, because access keys don't authenticate as users yet.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "ListUsers": {
+      "level": "partial",
+      "gaps": "Paging markers are positions, so a user created or deleted between pages can shift the results.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "DeleteUser": {
+      "level": "partial",
+      "gaps": "Login profiles, MFA devices, certificates and group membership aren't checked, because they aren't supported.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "AttachUserPolicy": {
+      "level": "partial",
+      "gaps": "AWS managed policies are accepted by ARN without checking that they exist.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "DetachUserPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "ListAttachedUserPolicies": {
+      "level": "partial",
+      "gaps": "PathPrefix is ignored.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "CreateAccessKey": {
+      "level": "partial",
+      "gaps": "Keys are stored, but don't authenticate requests yet. Root keys aren't supported.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "ListAccessKeys": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    },
+    "DeleteAccessKey": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUsersAndKeys"
+      ],
+      "errorTests": [
+        "TestUserAndKeyErrors"
+      ]
+    }
+  }
+}

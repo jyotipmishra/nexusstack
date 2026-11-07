@@ -11,10 +11,12 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	geniam "github.com/jyotipmishra/nexusstack/providers/aws/generated/iam"
 	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
 	gensts "github.com/jyotipmishra/nexusstack/providers/aws/generated/sts"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
+	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sts"
 )
@@ -96,6 +98,9 @@ func New(o Options) *Provider {
 		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
 		{service: tokens, signing: gensts.SigningName, writeError: func(w http.ResponseWriter, err error) {
 			awsquery.WriteError(w, err, gensts.XMLNamespace)
+		}},
+		{service: iam.New(), signing: geniam.SigningName, writeError: func(w http.ResponseWriter, err error) {
+			awsquery.WriteError(w, err, geniam.XMLNamespace)
 		}},
 	}}
 }

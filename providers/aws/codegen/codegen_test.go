@@ -11,7 +11,7 @@ import (
 // TestGeneratedCodeIsUpToDate fails if someone edits generated code by hand or changes
 // the generator without regenerating.
 func TestGeneratedCodeIsUpToDate(t *testing.T) {
-	for _, service := range []string{"sqs", "sts"} {
+	for _, service := range []string{"sqs", "sts", "iam"} {
 		model, err := os.ReadFile("../models/" + service + ".json")
 		if err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestGenerateErrors(t *testing.T) {
 		"missing operation": {string(modelWith(`{"target":"a.b#Nope"}`, "")), "p", "isn't defined"},
 		"not an operation":  {string(modelWith(`{"target":"a.b#T"}`, `"a.b#T":{"type":"string"}`)), "p", "isn't defined"},
 		"unknown target":    {string(modelWith("", `"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#Gone"}}}`)), "p", "isn't defined"},
-		"unknown kind":      {string(modelWith("", `"a.b#U":{"type":"union"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#U"}}}`)), "p", "unsupported type"},
+		"unknown kind":      {string(modelWith("", `"a.b#U":{"type":"bigDecimal"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#U"}}}`)), "p", "unsupported type"},
 		"bad list":          {string(modelWith("", `"a.b#L":{"type":"list","member":{"target":"a.b#Gone"}},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#L"}}}`)), "p", "isn't defined"},
 		"bad map":           {string(modelWith("", `"a.b#M":{"type":"map","value":{"target":"a.b#Gone"}},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#M"}}}`)), "p", "isn't defined"},
 		"bad signing trait": {`{"shapes":{"a#A":{"type":"service","traits":{"aws.protocols#awsJson1_0":{}}}}}`, "p", "signing name"},
@@ -170,13 +170,20 @@ func TestQueryProtocolWireNames(t *testing.T) {
 "a.b#When":{"type":"timestamp"},
 "a.b#Times":{"type":"list","member":{"target":"a.b#When"}},
 "a.b#Named":{"type":"list","member":{"target":"a.b#Str","traits":{"smithy.api#xmlName":"Item"}}},
+"a.b#Bytes":{"type":"blob"},
+"a.b#Counts":{"type":"map","key":{"target":"a.b#Str"},"value":{"target":"a.b#Num"}},
+"a.b#Num":{"type":"integer"},
+"a.b#Either":{"type":"union","members":{"name":{"target":"a.b#Str"},"count":{"target":"a.b#Num"}}},
 "a.b#In":{"type":"structure","members":{
   "renamed":{"target":"a.b#Str","traits":{"smithy.api#xmlName":"Renamed"}},
   "emptyName":{"target":"a.b#Str","traits":{"smithy.api#xmlName":""}},
   "items":{"target":"a.b#Named"},
   "flat":{"target":"a.b#Named","traits":{"smithy.api#xmlFlattened":{}}},
   "times":{"target":"a.b#Times"},
-  "when":{"target":"a.b#When","traits":{"smithy.api#required":{}}}
+  "when":{"target":"a.b#When","traits":{"smithy.api#required":{}}},
+  "bytes":{"target":"a.b#Bytes"},
+  "counts":{"target":"a.b#Counts"},
+  "either":{"target":"a.b#Either"}
 }}`), "q")
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +196,10 @@ func TestQueryProtocolWireNames(t *testing.T) {
 		`query:"flat,flat" xml:"flat,omitempty"`,
 		"[]time.Time",
 		"*time.Time",
-		`import "time"`,
+		`"time"`,
+		"awsquery.Blob",
+		"awsquery.Map[int32]",
+		"type Either struct",
 	} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types_gen.go is missing %q", want)
@@ -202,7 +212,7 @@ func TestQueryProtocolWireNames(t *testing.T) {
 		}
 	}
 	tests := string(files["gen_gen_test.go"])
-	for _, want := range []string{"TestStructuresRoundTripThroughQueryAndXML", "[]time.Time{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}", "awsquery.Encode(body)"} {
+	for _, want := range []string{"TestStructuresRoundTripThroughQueryAndXML", "[]time.Time{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}", "awsquery.Encode(body)", `awsquery.Blob("x")`, `awsquery.Map[int32]{"k": int32(1)}`} {
 		if !strings.Contains(tests, want) {
 			t.Errorf("gen_gen_test.go is missing %q", want)
 		}
@@ -216,8 +226,6 @@ func TestUnsupportedShapesFailClearly(t *testing.T) {
 		model []byte
 		want  string
 	}{
-		"query blob":   {queryModel("", `"a.b#B":{"type":"blob"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#B"}}}`), "blobs aren't supported for awsQuery"},
-		"query map":    {queryModel("", `"a.b#S":{"type":"string"},"a.b#M":{"type":"map","key":{"target":"a.b#S"},"value":{"target":"a.b#S"}},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#M"}}}`), "maps aren't supported for awsQuery"},
 		"JSON time":    {modelWith("", `"a.b#W":{"type":"timestamp"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#W"}}}`), "timestamps are only supported for awsQuery"},
 		"no namespace": {[]byte(`{"shapes":{"a.b#Q":{"type":"service","traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"}}}}}`), "XML namespace"},
 		"no protocol":  {[]byte(`{"shapes":{"a.b#Q":{"type":"service"}}}`), "awsJson1_0 and awsQuery"},

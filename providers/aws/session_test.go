@@ -166,6 +166,16 @@ func TestErrorsUseTheServicesProtocol(t *testing.T) {
 	}
 }
 
+func TestIAMErrorsAreXMLInIAMsNamespace(t *testing.T) {
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=a/20260101/us-east-1/iam/aws4_request, SignedHeaders=host, Signature=x")
+	w := httptest.NewRecorder()
+	New(Options{}).WriteError(w, r, &awserr.Error{Type: "NoSuchEntity", Status: 404, Message: "m"})
+	if w.Code != 404 || !strings.Contains(w.Body.String(), "https://iam.amazonaws.com/doc/2010-05-08/") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
 func TestQueryServicesDoNotClaimUnmarkedRequests(t *testing.T) {
 	if _, ok := New(Options{}).Match(httptest.NewRequest("POST", "/", nil)); ok {
 		t.Fatal("a request with no signature or target matched a service")

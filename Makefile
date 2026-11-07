@@ -12,6 +12,7 @@ all: lint check coverage
 generate:
 	go run ./cmd/nexus-codegen providers/aws/models/sqs.json sqs providers/aws/generated/sqs
 	go run ./cmd/nexus-codegen providers/aws/models/sts.json sts providers/aws/generated/sts
+	go run ./cmd/nexus-codegen providers/aws/models/iam.json iam providers/aws/generated/iam
 
 # Feature gates: a new operation, connection, parser or kernel package can't skip its tests.
 check:
@@ -43,6 +44,7 @@ fuzz:
 	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsjson
 	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsquery
 	go test -run=^$$ -fuzz=FuzzHostAllowed -fuzztime=$(or $(FUZZTIME),20s) ./ingress
+	go test -run=^$$ -fuzz=FuzzParse -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/services/iam/policy
 	go test -run=^$$ -fuzz=FuzzOpenNeverEscapes -fuzztime=$(or $(FUZZTIME),20s) ./kernel/blob
 
 bench:
@@ -71,6 +73,8 @@ mutation:
 	./scripts/mutation.sh 90 ./ingress
 	./scripts/mutation.sh 80 ./providers/aws/services/sqs
 	./scripts/mutation.sh 80 ./providers/aws/services/sts
+	./scripts/mutation.sh 80 ./providers/aws/services/iam
+	./scripts/mutation.sh 90 ./providers/aws/services/iam/policy
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool
 

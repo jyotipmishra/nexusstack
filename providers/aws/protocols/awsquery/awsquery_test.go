@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -29,6 +30,9 @@ type inner struct {
 }
 
 type sample struct {
+	Data     Blob       `query:"Data" xml:"Data,omitempty"`
+	Counts   Map[int32] `query:"Counts" xml:"Counts,omitempty"`
+	Labels   Map[tag]   `query:"Labels" xml:"Labels,omitempty"`
 	Name     string     `query:"Name" xml:"Name,omitempty"`
 	Count    *int32     `query:"Count" xml:"Count,omitempty"`
 	Big      *int64     `query:"Big" xml:"Big,omitempty"`
@@ -57,6 +61,8 @@ func full() *sample {
 		Inner: &inner{Arn: "arn:aws:iam::1:role/r"},
 		Tags:  []tag{{Key: "a", Value: "1"}, {Key: "b", Value: "2"}},
 		Keys:  []string{"x", "y"}, Flat: []string{"p", "q", "r"},
+		Data: Blob("binary\x00data"), Counts: Map[int32]{"b": 2, "a": 1},
+		Labels: Map[tag]{"k": {Key: "inner", Value: "v"}},
 	}
 }
 
@@ -68,7 +74,9 @@ func TestEncodeUsesAWSParameterNames(t *testing.T) {
 	for key, want := range map[string]string{
 		"Name": "n", "Count": "-3", "Big": "1099511627776", "On": "true", "When": "2026-01-02T03:04:05.0000006Z",
 		"Inner.Arn": "arn:aws:iam::1:role/r", "Tags.member.1.Key": "a", "Tags.member.2.Value": "2",
-		"Keys.member.2": "y", "Flat.3": "r",
+		"Keys.member.2": "y", "Flat.3": "r", "Data": "YmluYXJ5AGRhdGE=",
+		"Counts.entry.1.key": "a", "Counts.entry.1.value": "1", "Counts.entry.2.key": "b",
+		"Labels.entry.1.value.Key": "inner",
 	} {
 		if got := params.Get(key); got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -124,6 +132,64 @@ func TestPropertyRoundTrip(t *testing.T) {
 			rt.Fatalf("got %+v, want %+v", out, in)
 		}
 	})
+}
+
+func TestBlobAndMapXML(t *testing.T) {
+	in := &sample{Data: Blob("hi"), Counts: Map[int32]{"b": 2, "a": 1}}
+	raw, err := xml.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<Data>aGk=</Data><Counts><entry><key>a</key><value>1</value></entry><entry><key>b</key><value>2</value></entry></Counts>`
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("got %s", raw)
+	}
+	out := &sample{}
+	if err := xml.Unmarshal(raw, out); err != nil || string(out.Data) != "hi" || out.Counts["b"] != 2 {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	if err := xml.Unmarshal([]byte(`<sample><Data>not base64!</Data></sample>`), &sample{}); err == nil {
+		t.Fatal("bad base64 was accepted")
+	}
+	if err := xml.Unmarshal([]byte(`<sample><Counts><entry><key>a</key><value>x</value></entry></Counts></sample>`), &sample{}); err == nil {
+		t.Fatal("a bad map value was accepted")
+	}
+	// Called directly: wrapping it in an anonymous struct fails earlier, for an unrelated reason.
+	if err := (Map[chan int]{"k": nil}).MarshalXML(xml.NewEncoder(io.Discard), xml.StartElement{Name: xml.Name{Local: "M"}}); err == nil {
+		t.Fatal("an unencodable map value should fail")
+	}
+	if err := (Map[int32]{}).MarshalXML(xml.NewEncoder(io.Discard), xml.StartElement{}); err == nil {
+		t.Fatal("an element with no name should fail")
+	}
+}
+
+func TestBlobAndMapParameters(t *testing.T) {
+	for _, bad := range []url.Values{
+		{"Data": {"not base64!"}},
+		{"Counts.entry.1.key": {"a"}, "Counts.entry.1.value": {"x"}},
+	} {
+		if err := Decode(bad, &sample{}); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+	}
+	params := url.Values{}
+	for i := 1; i <= maxListItems+1; i++ {
+		params.Set("Counts.entry."+strconv.Itoa(i)+".key", "k"+strconv.Itoa(i))
+		params.Set("Counts.entry."+strconv.Itoa(i)+".value", "1")
+	}
+	if err := Decode(params, &sample{}); err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Fatalf("err = %v", err)
+	}
+	params.Del("Counts.entry." + strconv.Itoa(maxListItems+1) + ".key")
+	exact := &sample{}
+	if err := Decode(params, exact); err != nil || len(exact.Counts) != maxListItems {
+		t.Fatalf("exactly at the limit: %d, %v", len(exact.Counts), err)
+	}
+	if _, err := Encode(&struct {
+		M Map[float64] `query:"M"`
+	}{M: Map[float64]{"k": 1}}); err == nil {
+		t.Fatal("an unencodable map value should fail")
+	}
 }
 
 func TestListsStopAtTheFirstGap(t *testing.T) {
