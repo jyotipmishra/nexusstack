@@ -1,0 +1,75 @@
+/*
+ * Design tokens. This is the only file with color values, and docs/DASHBOARD.md lists them.
+ * The light theme is the default. The dark theme applies when the OS prefers it and the
+ * user hasn't chosen, or when the user chooses it.
+ */
+:root {
+  --bg: #f6f9fc;
+  --panel: #ffffff;
+  --raised: #eef3f9;
+  --line: #dde6ef;
+  --line-strong: #7d8ea3;
+  --fg: #1b2a3d;
+  --muted: #566579;
+  --accent: #1f6bc4;
+  --on-accent: #ffffff;
+  --accent-soft: #e6f0fb;
+  --accent-fg: #17569f;
+  --good: #1a7349;
+  --good-soft: #e4f4ec;
+  --warn: #8a5a08;
+  --warn-soft: #fbf1dd;
+  --crit: #b23434;
+  --crit-soft: #fbe9e9;
+  --bar: #7fb0e6;
+  --bar-alt: #a9bdd3;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121a17;
+    --panel: #18221e;
+    --raised: #202c27;
+    --line: #2c3a34;
+    --line-strong: #66796f;
+    --fg: #dce7e1;
+    --muted: #9dafa6;
+    --accent: #70c59a;
+    --on-accent: #0e1814;
+    --accent-soft: #20392d;
+    --accent-fg: #93d8b4;
+    --good: #8ad4ac;
+    --good-soft: #1e3529;
+    --warn: #e2bb6f;
+    --warn-soft: #362d1b;
+    --crit: #ee9a9a;
+    --crit-soft: #3b2323;
+    --bar: #5ea988;
+    --bar-alt: #55695f;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #121a17;
+  --panel: #18221e;
+  --raised: #202c27;
+  --line: #2c3a34;
+  --line-strong: #66796f;
+  --fg: #dce7e1;
+  --muted: #9dafa6;
+  --accent: #70c59a;
+  --on-accent: #0e1814;
+  --accent-soft: #20392d;
+  --accent-fg: #93d8b4;
+  --good: #8ad4ac;
+  --good-soft: #1e3529;
+  --warn: #e2bb6f;
+  --warn-soft: #362d1b;
+  --crit: #ee9a9a;
+  --crit-soft: #3b2323;
+  --bar: #5ea988;
+  --bar-alt: #55695f;
+  color-scheme: dark;
+}

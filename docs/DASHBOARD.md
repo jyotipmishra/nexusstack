@@ -20,13 +20,21 @@ The initial release supports two themes: light (white and blue) and dark (dark a
 | `--panel` | `#ffffff` | `#18221e` | Panels, sidebar |
 | `--raised` | `#eef3f9` | `#202c27` | Hover, tags |
 | `--line` | `#dde6ef` | `#2c3a34` | Borders |
+| `--line-strong` | `#7d8ea3` | `#66796f` | Borders of form fields, which need 3:1 contrast |
 | `--fg` | `#1b2a3d` | `#dce7e1` | Main text |
 | `--muted` | `#566579` | `#9dafa6` | Secondary text |
-| `--accent` | `#1f6bc4` | `#70c59a` | Primary actions |
+| `--accent` | `#1f6bc4` | `#70c59a` | Primary actions, focus ring |
+| `--on-accent` | `#ffffff` | `#0e1814` | Text on primary actions |
 | `--accent-soft` | `#e6f0fb` | `#20392d` | Selected items |
+| `--accent-fg` | `#17569f` | `#93d8b4` | Links and selected labels |
 | `--good` | `#1a7349` | `#8ad4ac` | Healthy |
+| `--good-soft` | `#e4f4ec` | `#1e3529` | Background of healthy status |
 | `--warn` | `#8a5a08` | `#e2bb6f` | Needs attention |
+| `--warn-soft` | `#fbf1dd` | `#362d1b` | Background of warnings |
 | `--crit` | `#b23434` | `#ee9a9a` | Errors, destructive actions |
+| `--crit-soft` | `#fbe9e9` | `#3b2323` | Background of errors |
+| `--bar` | `#7fb0e6` | `#5ea988` | Trace timeline bars |
+| `--bar-alt` | `#a9bdd3` | `#55695f` | Trace bars for function steps |
 
 **Comfort choices:**
 
@@ -34,7 +42,7 @@ The initial release supports two themes: light (white and blue) and dark (dark a
 - The green and blue accents are muted, and appear only on actions and selection.
 - Status always pairs a shape with a word. The green accent can't be mistaken for "healthy", and color-blind users lose nothing.
 
-Text must meet WCAG 2.1 AA contrast (4.5:1) in both themes. Measure this with an automated check in CI, because these values haven't yet been tested in the running product.
+Text must meet WCAG 2.1 AA contrast (4.5:1) in both themes, and form field borders and the focus ring must meet 3:1. CI checks this twice: a unit test measures every token pair the components use, and axe checks each screen in both themes. All the values above pass. The tokens live in `ui/src/styles/tokens.css`, and a test fails if this table and that file disagree.
 
 ## Layout
 
@@ -78,7 +86,7 @@ The sidebar stacks above the content on narrow screens, and wide lists scroll in
 | Build | Vite | Output is embedded in the Go binary with `embed.FS` |
 | Styling | Tailwind, mapped to the tokens above | Compiles to a static stylesheet, so no inline style exception is needed |
 | Data | TanStack Query | Caching, retries and refresh with little custom code |
-| API client | Generated from the admin API's OpenAPI spec | The client and server can't drift apart |
+| API client | Generated from the admin API's OpenAPI spec | The client and server can't drift apart. Until that spec exists, `ui/src/api` is written by hand and checks every response's shape |
 | Components | Radix UI primitives | Tested keyboard and screen reader behavior |
 | Charts and fonts | Bundled in the binary | The dashboard works offline and calls nothing external |
 

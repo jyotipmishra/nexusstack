@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-hostile/
+dist-live/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.e2e-nexus/
