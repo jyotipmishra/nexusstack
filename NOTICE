@@ -1,0 +1,24 @@
+NexusStack
+Copyright 2026 Jyoti Prakash Mishra
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This product includes third-party material, listed below.
+
+--------------------------------------------------------------------------------
+AWS API models
+
+The files in providers/aws/models/ are Smithy API models from the AWS SDK for
+Go v2 (https://github.com/aws/aws-sdk-go-v2), licensed under the Apache
+License, Version 2.0. Its NOTICE file reads:
+
+AWS SDK for Go
+Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+Copyright 2014-2015 Stripe, Inc.
+
+--------------------------------------------------------------------------------
+IBM Plex fonts
+
+The web dashboard bundles IBM Plex Sans and IBM Plex Mono, licensed under the
+SIL Open Font License, Version 1.1. Their license texts are in
+licenses/OFL-1.1-IBM-Plex-Sans.txt and licenses/OFL-1.1-IBM-Plex-Mono.txt.
