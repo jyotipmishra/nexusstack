@@ -343,6 +343,7 @@ type RuntimeProfile struct {
     Bootstrap  BootstrapRule     // Where the entry point comes from
     Validate   func(Package) error // Fails early with a clear message
     MinMemory  int               // Warn below this
+    Debug      DebugProfile      // How a debugger attaches, or why it can't (see "Live debugging")
 }
 ```
 
@@ -371,6 +372,60 @@ type RuntimeProfile struct {
 
 **Testing:** one shared conformance suite runs against every runtime version, including both Node.js versions, on x86_64 and arm64. It covers the handler context, environment variables, error format, timeouts, memory limits, large payloads, `/tmp` reuse, warm reuse and an SDK call back into NexusStack. Cold and warm timings are published per runtime and platform.
 
+### Live debugging (planned for M5)
+
+A developer sets a breakpoint in VS Code, then triggers the function as usual, through the app, a test or an event. Execution stops at the breakpoint inside the real NexusStack environment, with the real event, and with SDK calls still going to NexusStack. It's built last, after the services, but the hooks it needs are part of the Lambda design in M2, so nothing has to be reworked.
+
+**How each runtime is debugged:**
+
+| Runtime | Debugger | How NexusStack starts it | VS Code attaches with |
+|---|---|---|---|
+| Node.js 22 and 24 | V8 inspector | Sets `NODE_OPTIONS=--inspect` through Lambda's `AWS_LAMBDA_EXEC_WRAPPER` | Built-in Node.js debugger |
+| Python | debugpy | Adds debugpy from a read-only tools volume, and starts it from the exec wrapper | Python extension |
+| Java | JDWP | Sets `JAVA_TOOL_OPTIONS` with the JDWP agent | Java debugger extension |
+| Go | Delve | Starts the `bootstrap` under `dlv exec --headless`. The function needs a debug build (`-gcflags=all=-N -l`) | Go extension, in remote mode |
+| LLRT | None known | Not supported at first | Not supported at first |
+
+These standard protocols also work with JetBrains IDEs and other editors, so VS Code isn't required. The details, especially whether AWS's base images accept the exec wrapper as expected, will be confirmed in a spike before building. Support for LLRT depends on it adding a debugger protocol. Until then, NexusStack says clearly that LLRT functions can't be debugged.
+
+**The workflow:**
+
+```sh
+nexus lambda debug create-order --source ./src --watch
+```
+
+1. **Prepares the function:** limits it to one container, so every invocation reaches the debugged one, and lifts its timeout (15 minutes by default), so pausing at a breakpoint doesn't kill it.
+2. **Starts the debugger** in the container. The debug port is published on `127.0.0.1` only.
+3. **Writes an attach entry** to `.vscode/launch.json`, mapping `/var/task` in the container to the local source folder, with source maps for TypeScript.
+4. **Syncs code changes** with `--watch`, copying them in through the Docker API with no host folder mounted, so a change applies without redeploying.
+5. **Restores the function** when stopped with Ctrl-C or `nexus lambda debug --stop`, or after 30 minutes idle.
+
+The dashboard shows a "Debugging" badge on the function, with a button to stop.
+
+**What M2 must include, so this needs no rework:**
+
+| Hook | Why it's needed |
+|---|---|
+| `Debug` in each runtime profile | Per-runtime settings live in data, like everything else about runtimes |
+| Container driver: environment and entry point overrides, and port publishing | Starting a runtime under its debugger |
+| Guard policy allowing published ports on `127.0.0.1` only | A debug port must never reach the network |
+| A read-only tools volume | Delivers debugpy and Delve without changing the function's package |
+| Per-function overrides for timeout and pool size | Pausing at a breakpoint without the function being killed or bypassed |
+
+**Security:** an open debug port lets anyone who can reach it run code in that container, and these protocols have no authentication of their own. So:
+
+- Debugging is off unless requested for a specific function, through the token-protected admin API.
+- The guard refuses to publish a debug port anywhere but loopback.
+- A session ends automatically after 30 minutes idle, and appears in `nexus status`, the dashboard and the logs.
+- A central policy setting can turn debugging off entirely, for teams that want that.
+
+**Things developers should know:**
+
+- While execution is paused, whatever invoked the function is waiting. A synchronous caller may time out, and an event source may retry and deliver the event again.
+- Debugging runs slower than a normal invocation, so timings during a session aren't representative.
+
+**Testing:** for each supported runtime, an automated test attaches a real debugger client over that runtime's protocol, sets a breakpoint, invokes the function, then checks that execution stopped there and that a variable can be read. A feature gate requires every runtime profile to declare debug support, or to state why it has none, so a new runtime can't skip the question.
+
 ### Scope recommendation
 
 The blueprint names 14 services in its table, plus 4 pasted into the Cognito row, and says "12" in the licensing section. It also **omits services that most workloads need:**
@@ -391,7 +446,10 @@ Proposed order, with each stage usable on its own:
 | **M2 Serverless** | Lambda (Node.js 22 and 24, Python, Java, Go, LLRT), SNS, EventBridge, CloudWatch, API Gateway | A sample event-driven app runs unchanged, and every runtime version passes the shared suite |
 | **M3 Application** | Step Functions, Cognito, KMS, Secrets Manager, CloudFormation | CDK deploys the sample app |
 | **M4 Containers and data** | RDS, ECS, Fargate | A containerized app with a real database runs |
+| **M5 Developer experience** | Live Lambda debugging from VS Code, for Node.js, Python, Java and Go | A breakpoint in each supported runtime stops a real invocation, confirmed by automated tests |
 | **Phase 2** | EKS, VPC, CloudFront, Auto Scaling, Beanstalk | Decide based on user demand |
+
+M5 comes after the services, as requested. If the Phase 2 services go ahead, it can stay ahead of them or move after them.
 
 VPC deserves particular caution: accepting the API calls is easy, but truly enforcing security groups across Docker networks is a large project. Start with the API plus simple network isolation, and label it `partial`.
 
@@ -458,6 +516,7 @@ Live parity is limited to a dedicated account, and those credentials exist only 
 | **Real cloud credentials leak** | Log redaction of credentials and tokens; `nexus run` injects dummy credentials so real ones aren't sent in the first place |
 | **Tests accidentally hit real AWS** | **Confirmed risk:** AWS CLI 1.46.1 ignored `AWS_ENDPOINT_URL` in testing and called real AWS. `nexus run` must therefore not trust that variable: it injects dummy credentials, sets every endpoint form the tool supports, and blocks real AWS hosts through a proxy variable, so a stray call fails instead of leaving the machine. `nexus doctor` warns about real-looking credentials |
 | **Stolen local CA key** | Per-install CA, name-constrained to NexusStack hostnames, key file `0600`; not installed in the system trust store by default (use `AWS_CA_BUNDLE`) |
+| **Debug ports**, which let anyone who can reach them run code in a function's container | Off unless requested per function through the admin API; the guard publishes them on loopback only; sessions end after 30 minutes idle and are shown in status, the dashboard and logs; can be turned off by central policy |
 | **Malicious input to parsers** | Generated parsers, size limits, XML entity expansion disabled, continuous fuzzing |
 | **Path traversal through object keys** | Content-addressed storage means user input never forms a file path |
 | **Malicious snapshot files** | Manifest and hash checks; safe extraction; signature checks for team snapshots |
@@ -544,6 +603,7 @@ nexus snapshot save demo           # Save state
 nexus snapshot restore demo        # Restore state
 nexus reset                        # Clean slate
 nexus ui                           # Prints a one-time dashboard sign-in link
+nexus lambda debug create-order --watch   # Live debugging from VS Code (planned for M5)
 ```
 
 - **Few code changes.** Applications set one endpoint in their client configuration. `AWS_ENDPOINT_URL` can avoid even that, but only for tools confirmed to honor it (see the threat model).
@@ -635,6 +695,7 @@ The enterprise edition lives in a **separate private repository** that imports p
 | **Lambda warm target** may be hard on macOS, since Docker runs in a VM | Medium | Measure early; publish results per platform |
 | **LLRT changes**, since it's experimental upstream | Medium | Pin the version and checksum; test each upgrade; keep it in the shared suite |
 | **Runtime and architecture matrix** multiplies test time (6 runtime versions on 2 architectures) | Medium | Shared suite and cached images; full matrix on merge if PR times grow too long |
+| **Debugger support may break** when AWS updates its base images, and LLRT may never be debuggable | Medium | Attach a real debugger in CI for every supported runtime; say clearly where debugging isn't available |
 | **Licensing mistakes** in embedded dependencies | High | Automated license scan in CI |
 
 ### What to revisit as this grows
