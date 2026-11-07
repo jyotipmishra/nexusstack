@@ -36,7 +36,7 @@ func Start(t testing.TB) *Instance {
 			Durability: store.Normal,
 			DataAddr:   "127.0.0.1:0",
 			AdminAddr:  "127.0.0.1:0",
-			Providers:  []kernel.Provider{aws.New()},
+			Providers:  []kernel.Provider{aws.New(aws.Options{Clock: fake})},
 			Clock:      fake,
 			Listen:     net.Listen,
 			Ready:      func(data, admin string) { ready <- addrs{data, admin} },

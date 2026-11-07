@@ -28,9 +28,9 @@ func HostAllowed(host string) bool {
 	return strings.HasSuffix(host, ".nexus.localhost")
 }
 
-// originAllowed rejects browser requests started by other websites. SDKs and CLIs
+// OriginAllowed rejects browser requests started by other websites. SDKs and CLIs
 // don't send an Origin header.
-func originAllowed(origin string) bool {
+func OriginAllowed(origin string) bool {
 	if origin == "" {
 		return true
 	}
@@ -50,7 +50,7 @@ func New(providers []kernel.Provider, maxBody int64) *Handler {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !HostAllowed(r.Host) || !originAllowed(r.Header.Get("Origin")) {
+	if !HostAllowed(r.Host) || !OriginAllowed(r.Header.Get("Origin")) {
 		http.Error(w, "NexusStack refused this request: the Host or Origin isn't allowed.", http.StatusForbidden)
 		return
 	}

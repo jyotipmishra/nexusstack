@@ -12,7 +12,7 @@ const goodHeader = "AWS4-HMAC-SHA256 Credential=AKID/20260101/eu-west-1/sqs/aws4
 
 func TestParseAuthorization(t *testing.T) {
 	got, err := ParseAuthorization(goodHeader)
-	want := Credential{AccessKey: "AKID", Date: "20260101", Region: "eu-west-1", Service: "sqs"}
+	want := Credential{AccessKey: "AKID", Date: "20260101", Region: "eu-west-1", Service: "sqs", SignedHeaders: "host", Signature: "abc"}
 	if err != nil || got != want {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -42,7 +42,7 @@ func FuzzParseAuthorization(f *testing.F) {
 }
 
 func TestMatch(t *testing.T) {
-	p := New()
+	p := New(Options{})
 	for _, tc := range []struct {
 		name, auth, target string
 		want               bool
@@ -66,7 +66,7 @@ func TestMatch(t *testing.T) {
 }
 
 func TestAuthenticate(t *testing.T) {
-	p := New()
+	p := New(Options{})
 	r := httptest.NewRequest("POST", "/", nil)
 	r.Header.Set("Authorization", goodHeader)
 	got, err := p.Authenticate(r)
@@ -88,7 +88,7 @@ func TestAuthenticate(t *testing.T) {
 }
 
 func TestProviderBasics(t *testing.T) {
-	p := New()
+	p := New(Options{})
 	if p.Name() != "aws" || len(p.Services()) != 1 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}

@@ -34,6 +34,7 @@ coverage:
 
 fuzz:
 	go test -run=^$$ -fuzz=FuzzParseAuthorization -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws
+	go test -run=^$$ -fuzz=FuzzAuthenticate -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws
 	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsjson
 	go test -run=^$$ -fuzz=FuzzHostAllowed -fuzztime=$(or $(FUZZTIME),20s) ./ingress
 	go test -run=^$$ -fuzz=FuzzOpenNeverEscapes -fuzztime=$(or $(FUZZTIME),20s) ./kernel/blob
@@ -50,6 +51,9 @@ perf:
 # leaves timed-out mutants out of its score. The script fails if too many go unevaluated.
 mutation:
 	./scripts/mutation.sh 90 ./kernel/store
+	./scripts/mutation.sh 90 ./kernel/secret
+	./scripts/mutation.sh 90 ./kernel/tlsca
+	./scripts/mutation.sh 90 ./providers/aws '(codegen|generated|protocols|services)/'
 	./scripts/mutation.sh 90 ./kernel/blob
 	./scripts/mutation.sh 90 ./kernel/scheduler
 	./scripts/mutation.sh 90 ./kernel/events

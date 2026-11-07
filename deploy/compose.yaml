@@ -13,6 +13,8 @@ services:
     environment:
       NEXUS_BIND_MODE: container
       NEXUS_PROFILE: ${NEXUS_PROFILE:-dev}
+      NEXUS_TLS: ${NEXUS_TLS:-off}
+      NEXUS_AWS_CREDENTIALS: ${NEXUS_AWS_CREDENTIALS:-}
     volumes:
       - nexus-data:/var/lib/nexus
     user: "10001:10001"

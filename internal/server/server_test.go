@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"net"
@@ -234,5 +236,103 @@ func TestServerProvidesWorkingPrimitives(t *testing.T) {
 	case <-draining:
 	default:
 		t.Fatal("draining should close at shutdown")
+	}
+}
+
+func TestUnusableSecretsFailAtStartup(t *testing.T) {
+	cfg := config(t)
+	if err := os.WriteFile(TokenPath(cfg.DataDir), []byte("exposed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "admin token") {
+		t.Errorf("token: %v", err)
+	}
+
+	cfg = config(t)
+	cfg.TLS = true
+	if err := os.WriteFile(TLSDir(cfg.DataDir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "local CA") {
+		t.Errorf("CA: %v", err)
+	}
+}
+
+func TestServesOverTLSWithHTTP2(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg := config(t)
+	cfg.TLS = true
+	var proto string
+	var requestErr error
+	cfg.Ready = func(data, _ string) {
+		defer cancel()
+		pem, err := os.ReadFile(filepath.Join(TLSDir(cfg.DataDir), "ca.pem"))
+		if err != nil {
+			requestErr = err
+			return
+		}
+		roots := x509.NewCertPool()
+		roots.AppendCertsFromPEM(pem)
+		client := &http.Client{Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+			ForceAttemptHTTP2: true,
+			DisableKeepAlives: true,
+		}}
+		resp, err := client.Get("https://" + data + "/")
+		if err != nil {
+			requestErr = err
+			return
+		}
+		defer resp.Body.Close()
+		proto = resp.Proto
+	}
+	if err := Run(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	if !strings.HasPrefix(proto, "HTTP/2") {
+		t.Fatalf("protocol = %q", proto)
+	}
+}
+
+func TestAdminTokenProtectsStatus(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg := config(t)
+	var without, with int
+	var requestErr error
+	cfg.Ready = func(_, adminAddr string) {
+		defer cancel()
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+		call := func(token string) int {
+			req, err := http.NewRequest("GET", "http://"+adminAddr+"/api/v1/status", nil)
+			if err != nil {
+				requestErr = err
+				return 0
+			}
+			if token != "" {
+				req.Header.Set("Authorization", "Bearer "+token)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				requestErr = err
+				return 0
+			}
+			defer resp.Body.Close()
+			return resp.StatusCode
+		}
+		token, err := os.ReadFile(TokenPath(cfg.DataDir))
+		if err != nil {
+			requestErr = err
+			return
+		}
+		without, with = call(""), call(string(token))
+	}
+	if err := Run(ctx, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if requestErr != nil || without != http.StatusUnauthorized || with != http.StatusOK {
+		t.Fatalf("without %d, with %d, %v", without, with, requestErr)
 	}
 }
