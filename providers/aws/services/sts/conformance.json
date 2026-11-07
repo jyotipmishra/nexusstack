@@ -1,0 +1,22 @@
+{
+  "operations": {
+    "AssumeRole": {
+      "level": "partial",
+      "gaps": "Roles aren't checked, because there's no emulated IAM yet: any well-formed role ARN can be assumed. Session policies, tags, external IDs and MFA codes are accepted but not enforced. Sessions can last up to 12 hours, or 1 hour when chained from another role.",
+      "sdkTests": ["TestSDKAssumeRoleActsInTheRolesAccount"],
+      "errorTests": ["TestAssumeRoleValidation"]
+    },
+    "GetCallerIdentity": {
+      "level": "partial",
+      "gaps": "Long-term credentials report the account root, because there are no IAM users yet.",
+      "sdkTests": ["TestSDKAssumeRoleActsInTheRolesAccount"],
+      "errorTests": ["TestGetCallerIdentityReportsDatabaseFailures"]
+    },
+    "GetSessionToken": {
+      "level": "partial",
+      "gaps": "MFA codes are accepted but not checked.",
+      "sdkTests": ["TestSDKSessionTokensExpire"],
+      "errorTests": ["TestGetSessionTokenValidation"]
+    }
+  }
+}

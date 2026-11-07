@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -138,7 +138,7 @@ func TestEveryOperationIsUnimplementedByDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = Operations(Unimplemented{})[name](context.Background(), raw)
-		var e *awsjson.Error
+		var e *awserr.Error
 		if !errors.As(err, &e) || e.Status != http.StatusNotImplemented {
 			t.Errorf("%s: err = %v, want not implemented", name, err)
 		}
@@ -319,8 +319,8 @@ func TestRequiredMembersAreEnforced(t *testing.T) {
 			return v
 		}(), "TagKeys"},
 	} {
-		var e *awsjson.Error
-		if err := tc.missing.Validate(); !errors.As(err, &e) || e.Message != awsjson.MissingParameter(tc.want).Message {
+		var e *awserr.Error
+		if err := tc.missing.Validate(); !errors.As(err, &e) || e.Message != awserr.MissingParameter(tc.want).Message {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
@@ -328,7 +328,7 @@ func TestRequiredMembersAreEnforced(t *testing.T) {
 
 func TestErrorsCarryTheirShape(t *testing.T) {
 	for name, tc := range map[string]struct {
-		err    *awsjson.Error
+		err    *awserr.Error
 		status int
 	}{
 		"com.amazonaws.sqs#BatchEntryIdsNotDistinct":     {NewBatchEntryIdsNotDistinctError("m"), 400},

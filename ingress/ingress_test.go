@@ -36,7 +36,7 @@ func (p *fakeProvider) Match(r *http.Request) (kernel.Service, bool) {
 func (p *fakeProvider) Authenticate(*http.Request) (kernel.Principal, error) {
 	return kernel.Principal{ID: "caller"}, p.authErr
 }
-func (p *fakeProvider) WriteError(w http.ResponseWriter, err error) {
+func (p *fakeProvider) WriteError(w http.ResponseWriter, _ *http.Request, err error) {
 	http.Error(w, "provider error: "+err.Error(), http.StatusTeapot)
 }
 func (p *fakeProvider) Services() []kernel.Service { return []kernel.Service{p.svc} }

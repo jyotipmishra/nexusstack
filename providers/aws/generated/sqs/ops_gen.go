@@ -5,6 +5,7 @@ package sqs
 import (
 	"context"
 
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 )
 
@@ -47,117 +48,117 @@ type Unimplemented struct{}
 
 // AddPermission isn't implemented.
 func (Unimplemented) AddPermission(context.Context, *AddPermissionRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "AddPermission")
+	return nil, awserr.NotImplemented("AmazonSQS", "AddPermission")
 }
 
 // CancelMessageMoveTask isn't implemented.
 func (Unimplemented) CancelMessageMoveTask(context.Context, *CancelMessageMoveTaskRequest) (*CancelMessageMoveTaskResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "CancelMessageMoveTask")
+	return nil, awserr.NotImplemented("AmazonSQS", "CancelMessageMoveTask")
 }
 
 // ChangeMessageVisibility isn't implemented.
 func (Unimplemented) ChangeMessageVisibility(context.Context, *ChangeMessageVisibilityRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ChangeMessageVisibility")
+	return nil, awserr.NotImplemented("AmazonSQS", "ChangeMessageVisibility")
 }
 
 // ChangeMessageVisibilityBatch isn't implemented.
 func (Unimplemented) ChangeMessageVisibilityBatch(context.Context, *ChangeMessageVisibilityBatchRequest) (*ChangeMessageVisibilityBatchResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ChangeMessageVisibilityBatch")
+	return nil, awserr.NotImplemented("AmazonSQS", "ChangeMessageVisibilityBatch")
 }
 
 // CreateQueue isn't implemented.
 func (Unimplemented) CreateQueue(context.Context, *CreateQueueRequest) (*CreateQueueResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "CreateQueue")
+	return nil, awserr.NotImplemented("AmazonSQS", "CreateQueue")
 }
 
 // DeleteMessage isn't implemented.
 func (Unimplemented) DeleteMessage(context.Context, *DeleteMessageRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "DeleteMessage")
+	return nil, awserr.NotImplemented("AmazonSQS", "DeleteMessage")
 }
 
 // DeleteMessageBatch isn't implemented.
 func (Unimplemented) DeleteMessageBatch(context.Context, *DeleteMessageBatchRequest) (*DeleteMessageBatchResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "DeleteMessageBatch")
+	return nil, awserr.NotImplemented("AmazonSQS", "DeleteMessageBatch")
 }
 
 // DeleteQueue isn't implemented.
 func (Unimplemented) DeleteQueue(context.Context, *DeleteQueueRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "DeleteQueue")
+	return nil, awserr.NotImplemented("AmazonSQS", "DeleteQueue")
 }
 
 // GetQueueAttributes isn't implemented.
 func (Unimplemented) GetQueueAttributes(context.Context, *GetQueueAttributesRequest) (*GetQueueAttributesResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "GetQueueAttributes")
+	return nil, awserr.NotImplemented("AmazonSQS", "GetQueueAttributes")
 }
 
 // GetQueueUrl isn't implemented.
 func (Unimplemented) GetQueueUrl(context.Context, *GetQueueUrlRequest) (*GetQueueUrlResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "GetQueueUrl")
+	return nil, awserr.NotImplemented("AmazonSQS", "GetQueueUrl")
 }
 
 // ListDeadLetterSourceQueues isn't implemented.
 func (Unimplemented) ListDeadLetterSourceQueues(context.Context, *ListDeadLetterSourceQueuesRequest) (*ListDeadLetterSourceQueuesResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ListDeadLetterSourceQueues")
+	return nil, awserr.NotImplemented("AmazonSQS", "ListDeadLetterSourceQueues")
 }
 
 // ListMessageMoveTasks isn't implemented.
 func (Unimplemented) ListMessageMoveTasks(context.Context, *ListMessageMoveTasksRequest) (*ListMessageMoveTasksResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ListMessageMoveTasks")
+	return nil, awserr.NotImplemented("AmazonSQS", "ListMessageMoveTasks")
 }
 
 // ListQueueTags isn't implemented.
 func (Unimplemented) ListQueueTags(context.Context, *ListQueueTagsRequest) (*ListQueueTagsResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ListQueueTags")
+	return nil, awserr.NotImplemented("AmazonSQS", "ListQueueTags")
 }
 
 // ListQueues isn't implemented.
 func (Unimplemented) ListQueues(context.Context, *ListQueuesRequest) (*ListQueuesResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ListQueues")
+	return nil, awserr.NotImplemented("AmazonSQS", "ListQueues")
 }
 
 // PurgeQueue isn't implemented.
 func (Unimplemented) PurgeQueue(context.Context, *PurgeQueueRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "PurgeQueue")
+	return nil, awserr.NotImplemented("AmazonSQS", "PurgeQueue")
 }
 
 // ReceiveMessage isn't implemented.
 func (Unimplemented) ReceiveMessage(context.Context, *ReceiveMessageRequest) (*ReceiveMessageResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "ReceiveMessage")
+	return nil, awserr.NotImplemented("AmazonSQS", "ReceiveMessage")
 }
 
 // RemovePermission isn't implemented.
 func (Unimplemented) RemovePermission(context.Context, *RemovePermissionRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "RemovePermission")
+	return nil, awserr.NotImplemented("AmazonSQS", "RemovePermission")
 }
 
 // SendMessage isn't implemented.
 func (Unimplemented) SendMessage(context.Context, *SendMessageRequest) (*SendMessageResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "SendMessage")
+	return nil, awserr.NotImplemented("AmazonSQS", "SendMessage")
 }
 
 // SendMessageBatch isn't implemented.
 func (Unimplemented) SendMessageBatch(context.Context, *SendMessageBatchRequest) (*SendMessageBatchResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "SendMessageBatch")
+	return nil, awserr.NotImplemented("AmazonSQS", "SendMessageBatch")
 }
 
 // SetQueueAttributes isn't implemented.
 func (Unimplemented) SetQueueAttributes(context.Context, *SetQueueAttributesRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "SetQueueAttributes")
+	return nil, awserr.NotImplemented("AmazonSQS", "SetQueueAttributes")
 }
 
 // StartMessageMoveTask isn't implemented.
 func (Unimplemented) StartMessageMoveTask(context.Context, *StartMessageMoveTaskRequest) (*StartMessageMoveTaskResult, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "StartMessageMoveTask")
+	return nil, awserr.NotImplemented("AmazonSQS", "StartMessageMoveTask")
 }
 
 // TagQueue isn't implemented.
 func (Unimplemented) TagQueue(context.Context, *TagQueueRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "TagQueue")
+	return nil, awserr.NotImplemented("AmazonSQS", "TagQueue")
 }
 
 // UntagQueue isn't implemented.
 func (Unimplemented) UntagQueue(context.Context, *UntagQueueRequest) (*Unit, error) {
-	return nil, awsjson.NotImplemented("AmazonSQS", "UntagQueue")
+	return nil, awserr.NotImplemented("AmazonSQS", "UntagQueue")
 }
 
 // Operations returns the dispatch table for a Handler.
@@ -192,16 +193,16 @@ func Operations(h Handler) map[string]awsjson.Operation {
 // Validate checks that required members are present.
 func (v *AddPermissionRequest) Validate() error {
 	if v.AWSAccountIds == nil {
-		return awsjson.MissingParameter("AWSAccountIds")
+		return awserr.MissingParameter("AWSAccountIds")
 	}
 	if v.Actions == nil {
-		return awsjson.MissingParameter("Actions")
+		return awserr.MissingParameter("Actions")
 	}
 	if v.Label == "" {
-		return awsjson.MissingParameter("Label")
+		return awserr.MissingParameter("Label")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -209,7 +210,7 @@ func (v *AddPermissionRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *CancelMessageMoveTaskRequest) Validate() error {
 	if v.TaskHandle == "" {
-		return awsjson.MissingParameter("TaskHandle")
+		return awserr.MissingParameter("TaskHandle")
 	}
 	return nil
 }
@@ -217,10 +218,10 @@ func (v *CancelMessageMoveTaskRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ChangeMessageVisibilityBatchRequest) Validate() error {
 	if v.Entries == nil {
-		return awsjson.MissingParameter("Entries")
+		return awserr.MissingParameter("Entries")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -228,13 +229,13 @@ func (v *ChangeMessageVisibilityBatchRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ChangeMessageVisibilityRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	if v.ReceiptHandle == "" {
-		return awsjson.MissingParameter("ReceiptHandle")
+		return awserr.MissingParameter("ReceiptHandle")
 	}
 	if v.VisibilityTimeout == nil {
-		return awsjson.MissingParameter("VisibilityTimeout")
+		return awserr.MissingParameter("VisibilityTimeout")
 	}
 	return nil
 }
@@ -242,7 +243,7 @@ func (v *ChangeMessageVisibilityRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *CreateQueueRequest) Validate() error {
 	if v.QueueName == "" {
-		return awsjson.MissingParameter("QueueName")
+		return awserr.MissingParameter("QueueName")
 	}
 	return nil
 }
@@ -250,10 +251,10 @@ func (v *CreateQueueRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *DeleteMessageBatchRequest) Validate() error {
 	if v.Entries == nil {
-		return awsjson.MissingParameter("Entries")
+		return awserr.MissingParameter("Entries")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -261,10 +262,10 @@ func (v *DeleteMessageBatchRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *DeleteMessageRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	if v.ReceiptHandle == "" {
-		return awsjson.MissingParameter("ReceiptHandle")
+		return awserr.MissingParameter("ReceiptHandle")
 	}
 	return nil
 }
@@ -272,7 +273,7 @@ func (v *DeleteMessageRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *DeleteQueueRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -280,7 +281,7 @@ func (v *DeleteQueueRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *GetQueueAttributesRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -288,7 +289,7 @@ func (v *GetQueueAttributesRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *GetQueueUrlRequest) Validate() error {
 	if v.QueueName == "" {
-		return awsjson.MissingParameter("QueueName")
+		return awserr.MissingParameter("QueueName")
 	}
 	return nil
 }
@@ -296,7 +297,7 @@ func (v *GetQueueUrlRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ListDeadLetterSourceQueuesRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -304,7 +305,7 @@ func (v *ListDeadLetterSourceQueuesRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ListMessageMoveTasksRequest) Validate() error {
 	if v.SourceArn == "" {
-		return awsjson.MissingParameter("SourceArn")
+		return awserr.MissingParameter("SourceArn")
 	}
 	return nil
 }
@@ -312,7 +313,7 @@ func (v *ListMessageMoveTasksRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ListQueueTagsRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -325,7 +326,7 @@ func (v *ListQueuesRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *PurgeQueueRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -333,7 +334,7 @@ func (v *PurgeQueueRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *ReceiveMessageRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -341,10 +342,10 @@ func (v *ReceiveMessageRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *RemovePermissionRequest) Validate() error {
 	if v.Label == "" {
-		return awsjson.MissingParameter("Label")
+		return awserr.MissingParameter("Label")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -352,10 +353,10 @@ func (v *RemovePermissionRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *SendMessageBatchRequest) Validate() error {
 	if v.Entries == nil {
-		return awsjson.MissingParameter("Entries")
+		return awserr.MissingParameter("Entries")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -363,10 +364,10 @@ func (v *SendMessageBatchRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *SendMessageRequest) Validate() error {
 	if v.MessageBody == "" {
-		return awsjson.MissingParameter("MessageBody")
+		return awserr.MissingParameter("MessageBody")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -374,10 +375,10 @@ func (v *SendMessageRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *SetQueueAttributesRequest) Validate() error {
 	if v.Attributes == nil {
-		return awsjson.MissingParameter("Attributes")
+		return awserr.MissingParameter("Attributes")
 	}
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	return nil
 }
@@ -385,7 +386,7 @@ func (v *SetQueueAttributesRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *StartMessageMoveTaskRequest) Validate() error {
 	if v.SourceArn == "" {
-		return awsjson.MissingParameter("SourceArn")
+		return awserr.MissingParameter("SourceArn")
 	}
 	return nil
 }
@@ -393,10 +394,10 @@ func (v *StartMessageMoveTaskRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *TagQueueRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	if v.Tags == nil {
-		return awsjson.MissingParameter("Tags")
+		return awserr.MissingParameter("Tags")
 	}
 	return nil
 }
@@ -404,150 +405,150 @@ func (v *TagQueueRequest) Validate() error {
 // Validate checks that required members are present.
 func (v *UntagQueueRequest) Validate() error {
 	if v.QueueUrl == "" {
-		return awsjson.MissingParameter("QueueUrl")
+		return awserr.MissingParameter("QueueUrl")
 	}
 	if v.TagKeys == nil {
-		return awsjson.MissingParameter("TagKeys")
+		return awserr.MissingParameter("TagKeys")
 	}
 	return nil
 }
 
 // NewBatchEntryIdsNotDistinctError returns the BatchEntryIdsNotDistinct error.
-func NewBatchEntryIdsNotDistinctError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#BatchEntryIdsNotDistinct", QueryCode: "AWS.SimpleQueueService.BatchEntryIdsNotDistinct", Status: 400, Message: message}
+func NewBatchEntryIdsNotDistinctError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#BatchEntryIdsNotDistinct", QueryCode: "AWS.SimpleQueueService.BatchEntryIdsNotDistinct", Status: 400, Message: message}
 }
 
 // NewBatchRequestTooLongError returns the BatchRequestTooLong error.
-func NewBatchRequestTooLongError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#BatchRequestTooLong", QueryCode: "AWS.SimpleQueueService.BatchRequestTooLong", Status: 400, Message: message}
+func NewBatchRequestTooLongError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#BatchRequestTooLong", QueryCode: "AWS.SimpleQueueService.BatchRequestTooLong", Status: 400, Message: message}
 }
 
 // NewEmptyBatchRequestError returns the EmptyBatchRequest error.
-func NewEmptyBatchRequestError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#EmptyBatchRequest", QueryCode: "AWS.SimpleQueueService.EmptyBatchRequest", Status: 400, Message: message}
+func NewEmptyBatchRequestError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#EmptyBatchRequest", QueryCode: "AWS.SimpleQueueService.EmptyBatchRequest", Status: 400, Message: message}
 }
 
 // NewInvalidAddressError returns the InvalidAddress error.
-func NewInvalidAddressError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidAddress", QueryCode: "InvalidAddress", Status: 404, Message: message}
+func NewInvalidAddressError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidAddress", QueryCode: "InvalidAddress", Status: 404, Message: message}
 }
 
 // NewInvalidAttributeNameError returns the InvalidAttributeName error.
-func NewInvalidAttributeNameError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidAttributeName", QueryCode: "", Status: 400, Message: message}
+func NewInvalidAttributeNameError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidAttributeName", QueryCode: "", Status: 400, Message: message}
 }
 
 // NewInvalidAttributeValueError returns the InvalidAttributeValue error.
-func NewInvalidAttributeValueError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidAttributeValue", QueryCode: "", Status: 400, Message: message}
+func NewInvalidAttributeValueError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidAttributeValue", QueryCode: "", Status: 400, Message: message}
 }
 
 // NewInvalidBatchEntryIdError returns the InvalidBatchEntryId error.
-func NewInvalidBatchEntryIdError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidBatchEntryId", QueryCode: "AWS.SimpleQueueService.InvalidBatchEntryId", Status: 400, Message: message}
+func NewInvalidBatchEntryIdError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidBatchEntryId", QueryCode: "AWS.SimpleQueueService.InvalidBatchEntryId", Status: 400, Message: message}
 }
 
 // NewInvalidIdFormatError returns the InvalidIdFormat error.
-func NewInvalidIdFormatError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidIdFormat", QueryCode: "", Status: 400, Message: message}
+func NewInvalidIdFormatError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidIdFormat", QueryCode: "", Status: 400, Message: message}
 }
 
 // NewInvalidMessageContentsError returns the InvalidMessageContents error.
-func NewInvalidMessageContentsError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidMessageContents", QueryCode: "", Status: 400, Message: message}
+func NewInvalidMessageContentsError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidMessageContents", QueryCode: "", Status: 400, Message: message}
 }
 
 // NewInvalidSecurityError returns the InvalidSecurity error.
-func NewInvalidSecurityError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#InvalidSecurity", QueryCode: "InvalidSecurity", Status: 403, Message: message}
+func NewInvalidSecurityError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#InvalidSecurity", QueryCode: "InvalidSecurity", Status: 403, Message: message}
 }
 
 // NewKmsAccessDeniedError returns the KmsAccessDenied error.
-func NewKmsAccessDeniedError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsAccessDenied", QueryCode: "KMS.AccessDeniedException", Status: 400, Message: message}
+func NewKmsAccessDeniedError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsAccessDenied", QueryCode: "KMS.AccessDeniedException", Status: 400, Message: message}
 }
 
 // NewKmsDisabledError returns the KmsDisabled error.
-func NewKmsDisabledError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsDisabled", QueryCode: "KMS.DisabledException", Status: 400, Message: message}
+func NewKmsDisabledError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsDisabled", QueryCode: "KMS.DisabledException", Status: 400, Message: message}
 }
 
 // NewKmsInvalidKeyUsageError returns the KmsInvalidKeyUsage error.
-func NewKmsInvalidKeyUsageError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsInvalidKeyUsage", QueryCode: "KMS.InvalidKeyUsageException", Status: 400, Message: message}
+func NewKmsInvalidKeyUsageError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsInvalidKeyUsage", QueryCode: "KMS.InvalidKeyUsageException", Status: 400, Message: message}
 }
 
 // NewKmsInvalidStateError returns the KmsInvalidState error.
-func NewKmsInvalidStateError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsInvalidState", QueryCode: "KMS.InvalidStateException", Status: 400, Message: message}
+func NewKmsInvalidStateError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsInvalidState", QueryCode: "KMS.InvalidStateException", Status: 400, Message: message}
 }
 
 // NewKmsNotFoundError returns the KmsNotFound error.
-func NewKmsNotFoundError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsNotFound", QueryCode: "KMS.NotFoundException", Status: 400, Message: message}
+func NewKmsNotFoundError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsNotFound", QueryCode: "KMS.NotFoundException", Status: 400, Message: message}
 }
 
 // NewKmsOptInRequiredError returns the KmsOptInRequired error.
-func NewKmsOptInRequiredError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsOptInRequired", QueryCode: "KMS.OptInRequired", Status: 403, Message: message}
+func NewKmsOptInRequiredError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsOptInRequired", QueryCode: "KMS.OptInRequired", Status: 403, Message: message}
 }
 
 // NewKmsThrottledError returns the KmsThrottled error.
-func NewKmsThrottledError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#KmsThrottled", QueryCode: "KMS.ThrottlingException", Status: 400, Message: message}
+func NewKmsThrottledError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#KmsThrottled", QueryCode: "KMS.ThrottlingException", Status: 400, Message: message}
 }
 
 // NewMessageNotInflightError returns the MessageNotInflight error.
-func NewMessageNotInflightError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#MessageNotInflight", QueryCode: "AWS.SimpleQueueService.MessageNotInflight", Status: 400, Message: message}
+func NewMessageNotInflightError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#MessageNotInflight", QueryCode: "AWS.SimpleQueueService.MessageNotInflight", Status: 400, Message: message}
 }
 
 // NewOverLimitError returns the OverLimit error.
-func NewOverLimitError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#OverLimit", QueryCode: "OverLimit", Status: 403, Message: message}
+func NewOverLimitError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#OverLimit", QueryCode: "OverLimit", Status: 403, Message: message}
 }
 
 // NewPurgeQueueInProgressError returns the PurgeQueueInProgress error.
-func NewPurgeQueueInProgressError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#PurgeQueueInProgress", QueryCode: "AWS.SimpleQueueService.PurgeQueueInProgress", Status: 403, Message: message}
+func NewPurgeQueueInProgressError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#PurgeQueueInProgress", QueryCode: "AWS.SimpleQueueService.PurgeQueueInProgress", Status: 403, Message: message}
 }
 
 // NewQueueDeletedRecentlyError returns the QueueDeletedRecently error.
-func NewQueueDeletedRecentlyError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#QueueDeletedRecently", QueryCode: "AWS.SimpleQueueService.QueueDeletedRecently", Status: 400, Message: message}
+func NewQueueDeletedRecentlyError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#QueueDeletedRecently", QueryCode: "AWS.SimpleQueueService.QueueDeletedRecently", Status: 400, Message: message}
 }
 
 // NewQueueDoesNotExistError returns the QueueDoesNotExist error.
-func NewQueueDoesNotExistError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#QueueDoesNotExist", QueryCode: "AWS.SimpleQueueService.NonExistentQueue", Status: 400, Message: message}
+func NewQueueDoesNotExistError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#QueueDoesNotExist", QueryCode: "AWS.SimpleQueueService.NonExistentQueue", Status: 400, Message: message}
 }
 
 // NewQueueNameExistsError returns the QueueNameExists error.
-func NewQueueNameExistsError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#QueueNameExists", QueryCode: "QueueAlreadyExists", Status: 400, Message: message}
+func NewQueueNameExistsError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#QueueNameExists", QueryCode: "QueueAlreadyExists", Status: 400, Message: message}
 }
 
 // NewReceiptHandleIsInvalidError returns the ReceiptHandleIsInvalid error.
-func NewReceiptHandleIsInvalidError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#ReceiptHandleIsInvalid", QueryCode: "ReceiptHandleIsInvalid", Status: 404, Message: message}
+func NewReceiptHandleIsInvalidError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#ReceiptHandleIsInvalid", QueryCode: "ReceiptHandleIsInvalid", Status: 404, Message: message}
 }
 
 // NewRequestThrottledError returns the RequestThrottled error.
-func NewRequestThrottledError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#RequestThrottled", QueryCode: "RequestThrottled", Status: 403, Message: message}
+func NewRequestThrottledError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#RequestThrottled", QueryCode: "RequestThrottled", Status: 403, Message: message}
 }
 
 // NewResourceNotFoundExceptionError returns the ResourceNotFoundException error.
-func NewResourceNotFoundExceptionError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#ResourceNotFoundException", QueryCode: "ResourceNotFoundException", Status: 404, Message: message}
+func NewResourceNotFoundExceptionError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#ResourceNotFoundException", QueryCode: "ResourceNotFoundException", Status: 404, Message: message}
 }
 
 // NewTooManyEntriesInBatchRequestError returns the TooManyEntriesInBatchRequest error.
-func NewTooManyEntriesInBatchRequestError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#TooManyEntriesInBatchRequest", QueryCode: "AWS.SimpleQueueService.TooManyEntriesInBatchRequest", Status: 400, Message: message}
+func NewTooManyEntriesInBatchRequestError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#TooManyEntriesInBatchRequest", QueryCode: "AWS.SimpleQueueService.TooManyEntriesInBatchRequest", Status: 400, Message: message}
 }
 
 // NewUnsupportedOperationError returns the UnsupportedOperation error.
-func NewUnsupportedOperationError(message string) *awsjson.Error {
-	return &awsjson.Error{Type: "com.amazonaws.sqs#UnsupportedOperation", QueryCode: "AWS.SimpleQueueService.UnsupportedOperation", Status: 400, Message: message}
+func NewUnsupportedOperationError(message string) *awserr.Error {
+	return &awserr.Error{Type: "com.amazonaws.sqs#UnsupportedOperation", QueryCode: "AWS.SimpleQueueService.UnsupportedOperation", Status: 400, Message: message}
 }

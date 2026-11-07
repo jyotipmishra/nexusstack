@@ -52,8 +52,8 @@ func (p *fakeProvider) Match(*http.Request) (kernel.Service, bool) {
 func (p *fakeProvider) Authenticate(*http.Request) (kernel.Principal, error) {
 	return kernel.Principal{}, nil
 }
-func (p *fakeProvider) WriteError(http.ResponseWriter, error) {}
-func (p *fakeProvider) Services() []kernel.Service            { return p.services }
+func (p *fakeProvider) WriteError(http.ResponseWriter, *http.Request, error) {}
+func (p *fakeProvider) Services() []kernel.Service                           { return p.services }
 
 func config(t *testing.T, services ...kernel.Service) Config {
 	t.Helper()

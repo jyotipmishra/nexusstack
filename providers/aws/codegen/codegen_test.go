@@ -11,26 +11,41 @@ import (
 // TestGeneratedCodeIsUpToDate fails if someone edits generated code by hand or changes
 // the generator without regenerating.
 func TestGeneratedCodeIsUpToDate(t *testing.T) {
-	model, err := os.ReadFile("../models/sqs.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := Generate(model, "sqs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range files {
-		got, err := os.ReadFile(filepath.Join("../generated/sqs", name))
+	for _, service := range []string{"sqs", "sts"} {
+		model, err := os.ReadFile("../models/" + service + ".json")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(got, want) {
-			t.Errorf("%s is stale: run make generate", name)
+		files, err := Generate(model, service)
+		if err != nil {
+			t.Fatal(err)
 		}
+		for name, want := range files {
+			got, err := os.ReadFile(filepath.Join("../generated", service, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("%s/%s is stale: run make generate", service, name)
+			}
+		}
+	}
+	files, err := Generate(mustRead(t, "../models/sqs.json"), "sqs")
+	if err != nil {
+		t.Fatal(err)
 	}
 	if !bytes.Contains(Render(files), []byte("--- ops_gen.go")) {
 		t.Fatal("Render left out a file")
 	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 const service = `"a.b#S":{"type":"service","operations":[%OPS%],"traits":{"aws.protocols#awsJson1_0":{},"aws.auth#sigv4":{"name":"s"}}}`
@@ -133,5 +148,84 @@ func TestGenerateHandlesEveryKind(t *testing.T) {
 	}
 	if strings.Contains(tests, "Next:") {
 		t.Error("a recursive member was expanded")
+	}
+}
+
+const queryService = `"a.b#Q":{"type":"service","version":"2020-01-01","operations":[%OPS%],"traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"},"smithy.api#xmlNamespace":{"uri":"https://q.test/doc/"}}}`
+
+func queryModel(ops, shapes string) []byte {
+	body := strings.ReplaceAll(queryService, "%OPS%", ops)
+	if shapes != "" {
+		body += "," + shapes
+	}
+	return []byte(`{"shapes":{` + body + `}}`)
+}
+
+// TestQueryProtocolWireNames covers the tags awsQuery needs: renamed members, wrapped lists with
+// custom item names, flattened lists, and timestamps.
+func TestQueryProtocolWireNames(t *testing.T) {
+	files, err := Generate(queryModel(`{"target":"a.b#Op"}`, `
+"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"}},
+"a.b#Str":{"type":"string"},
+"a.b#When":{"type":"timestamp"},
+"a.b#Times":{"type":"list","member":{"target":"a.b#When"}},
+"a.b#Named":{"type":"list","member":{"target":"a.b#Str","traits":{"smithy.api#xmlName":"Item"}}},
+"a.b#In":{"type":"structure","members":{
+  "renamed":{"target":"a.b#Str","traits":{"smithy.api#xmlName":"Renamed"}},
+  "emptyName":{"target":"a.b#Str","traits":{"smithy.api#xmlName":""}},
+  "items":{"target":"a.b#Named"},
+  "flat":{"target":"a.b#Named","traits":{"smithy.api#xmlFlattened":{}}},
+  "times":{"target":"a.b#Times"},
+  "when":{"target":"a.b#When","traits":{"smithy.api#required":{}}}
+}}`), "q")
+	if err != nil {
+		t.Fatal(err)
+	}
+	types := string(files["types_gen.go"])
+	for _, want := range []string{
+		`query:"Renamed" xml:"Renamed,omitempty"`,
+		`query:"emptyName" xml:"emptyName,omitempty"`,
+		`query:"items,list=Item" xml:"items>Item,omitempty"`,
+		`query:"flat,flat" xml:"flat,omitempty"`,
+		"[]time.Time",
+		"*time.Time",
+		`import "time"`,
+	} {
+		if !strings.Contains(types, want) {
+			t.Errorf("types_gen.go is missing %q", want)
+		}
+	}
+	ops := string(files["ops_gen.go"])
+	for _, want := range []string{`Version      = "2020-01-01"`, `XMLNamespace = "https://q.test/doc/"`, "awsquery.Op(h.Op)", "v.When == nil"} {
+		if !strings.Contains(ops, want) {
+			t.Errorf("ops_gen.go is missing %q", want)
+		}
+	}
+	tests := string(files["gen_gen_test.go"])
+	for _, want := range []string{"TestStructuresRoundTripThroughQueryAndXML", "[]time.Time{time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}", "awsquery.Encode(body)"} {
+		if !strings.Contains(tests, want) {
+			t.Errorf("gen_gen_test.go is missing %q", want)
+		}
+	}
+}
+
+// TestUnsupportedShapesFailClearly checks that the generator refuses shapes a protocol can't
+// encode correctly yet, rather than generating code that would be wrong on the wire.
+func TestUnsupportedShapesFailClearly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		model []byte
+		want  string
+	}{
+		"query blob":   {queryModel("", `"a.b#B":{"type":"blob"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#B"}}}`), "blobs aren't supported for awsQuery"},
+		"query map":    {queryModel("", `"a.b#S":{"type":"string"},"a.b#M":{"type":"map","key":{"target":"a.b#S"},"value":{"target":"a.b#S"}},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#M"}}}`), "maps aren't supported for awsQuery"},
+		"JSON time":    {modelWith("", `"a.b#W":{"type":"timestamp"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#W"}}}`), "timestamps are only supported for awsQuery"},
+		"no namespace": {[]byte(`{"shapes":{"a.b#Q":{"type":"service","traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"}}}}}`), "XML namespace"},
+		"no protocol":  {[]byte(`{"shapes":{"a.b#Q":{"type":"service"}}}`), "awsJson1_0 and awsQuery"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Generate(tc.model, "p"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

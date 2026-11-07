@@ -23,6 +23,8 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Admin API | Health and readiness need no token. `/api/v1/status` requires a token kept in a private file, compared in constant time. Runs on plain HTTP, so it must stay on loopback |
 | Code generator for the AWS JSON protocol | Built, covering all 23 SQS operations |
 | SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes. Long polling and message expiry work |
+| STS | `GetCallerIdentity`, `AssumeRole` and `GetSessionToken`, at `partial`. Issued credentials work across services, act in the role's account, need their session token and expire on time. Roles aren't checked until emulated IAM exists |
+| AWS Query protocol | Built: form-encoded requests and XML responses, as STS and IAM use. Maps and binary data aren't supported yet, and the generator refuses models that need them |
 | AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. Presigned URLs and streaming signatures aren't supported yet |
 | Local CA and TLS | Built. `NEXUS_TLS=on` serves cloud APIs over HTTPS and HTTP/2, using a per-install CA limited to local names. It's off by default |
 | Fake second provider (`testcloud`) | Built, and runs through the real server |

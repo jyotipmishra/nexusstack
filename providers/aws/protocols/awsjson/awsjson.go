@@ -6,52 +6,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 )
 
 const contentType = "application/x-amz-json-1.0"
 
-// Error is an error in the shape AWS clients expect.
-type Error struct {
-	Type      string // Full shape ID, such as com.amazonaws.sqs#QueueDoesNotExist.
-	QueryCode string // Legacy code some clients map errors from. May be empty.
-	Status    int
-	Message   string
-}
+// Error and its constructors live in awserr, so every protocol shares them.
+type Error = awserr.Error
 
-func (e *Error) Error() string { return e.Type + ": " + e.Message }
-
-// NotImplemented is returned for operations NexusStack doesn't support. It never
-// silently succeeds, because a fake success makes tests pass that fail on real AWS.
-func NotImplemented(service, operation string) *Error {
-	return &Error{
-		Type:    "com.nexusstack#NotImplemented",
-		Status:  http.StatusNotImplemented,
-		Message: fmt.Sprintf("%s %s isn't implemented in NexusStack yet", service, operation),
-	}
-}
-
-// Unsupported is returned for a parameter NexusStack can't honor yet.
-func Unsupported(what string) *Error {
-	return &Error{
-		Type:    "com.nexusstack#NotImplemented",
-		Status:  http.StatusNotImplemented,
-		Message: what + " isn't implemented in NexusStack yet",
-	}
-}
-
-// MissingParameter is returned when a required member is absent.
-func MissingParameter(name string) *Error {
-	return &Error{Type: "MissingParameter", Status: http.StatusBadRequest, Message: "The request must contain the parameter " + name}
-}
-
-// InvalidParameter is returned when a member has an unacceptable value.
-func InvalidParameter(message string) *Error {
-	return &Error{Type: "InvalidParameterValue", Status: http.StatusBadRequest, Message: message}
-}
+// Shared error constructors.
+var (
+	NotImplemented   = awserr.NotImplemented
+	Unsupported      = awserr.Unsupported
+	MissingParameter = awserr.MissingParameter
+	InvalidParameter = awserr.InvalidParameter
+)
 
 // Operation decodes a request body, runs it and returns the output.
 type Operation func(ctx context.Context, body []byte) (any, error)

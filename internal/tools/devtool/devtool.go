@@ -610,9 +610,9 @@ import (
 // %[4]s isn't implemented yet. To add it, write its behavior here, add it to
 // conformance.json with the tests that prove it, and run nexus-dev coverage.
 func (s *Service) %[4]s(_ context.Context, _ *gen.%[5]s) (*gen.%[6]s, error) {
-	return nil, awsjson.NotImplemented(gen.TargetPrefix, %[4]q)
+	return nil, awserr.NotImplemented(%[1]q, %[4]q)
 }
-`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/protocols/awsjson", op.name, op.input, op.output)
+`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/awserr", op.name, op.input, op.output)
 }
 
 func testTemplate(service, module string, op operation) string {
@@ -631,10 +631,10 @@ import (
 // Replace this test when %[4]s gets real behavior.
 func Test%[4]sIsNotImplementedYet(t *testing.T) {
 	_, err := New().%[4]s(context.Background(), &gen.%[5]s{})
-	var e *awsjson.Error
+	var e *awserr.Error
 	if !errors.As(err, &e) || e.Status != http.StatusNotImplemented {
 		t.Fatalf("err = %%v", err)
 	}
 }
-`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/protocols/awsjson", op.name, op.input)
+`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/awserr", op.name, op.input)
 }

@@ -70,12 +70,12 @@ func dispatch(p kernel.Provider, svc kernel.Service, w http.ResponseWriter, r *h
 	defer func() {
 		if v := recover(); v != nil {
 			slog.Error("service panicked", "provider", p.Name(), "service", svc.Descriptor().Name, "panic", v, "stack", string(debug.Stack()))
-			p.WriteError(w, fmt.Errorf("panic: %v", v))
+			p.WriteError(w, r, fmt.Errorf("panic: %v", v))
 		}
 	}()
 	principal, err := p.Authenticate(r)
 	if err != nil {
-		p.WriteError(w, err)
+		p.WriteError(w, r, err)
 		return
 	}
 	svc.ServeHTTP(w, r.WithContext(kernel.WithPrincipal(r.Context(), principal)))

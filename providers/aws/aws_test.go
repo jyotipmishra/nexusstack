@@ -3,6 +3,7 @@ package aws
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -89,12 +90,12 @@ func TestAuthenticate(t *testing.T) {
 
 func TestProviderBasics(t *testing.T) {
 	p := New(Options{})
-	if p.Name() != "aws" || len(p.Services()) != 1 {
+	if p.Name() != "aws" || len(p.Services()) != 2 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}
 	w := httptest.NewRecorder()
-	p.WriteError(w, errors.New("hidden"))
-	if w.Code != 500 {
-		t.Fatalf("status = %d", w.Code)
+	p.WriteError(w, httptest.NewRequest("POST", "/", nil), errors.New("hidden"))
+	if w.Code != 500 || !strings.Contains(w.Header().Get("Content-Type"), "json") {
+		t.Fatalf("status = %d, %s", w.Code, w.Header().Get("Content-Type"))
 	}
 }

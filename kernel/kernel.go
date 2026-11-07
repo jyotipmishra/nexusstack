@@ -97,8 +97,8 @@ type Provider interface {
 	Match(r *http.Request) (Service, bool)
 	// Authenticate identifies the caller using the provider's own scheme.
 	Authenticate(r *http.Request) (Principal, error)
-	// WriteError writes err in the shape this provider's clients expect.
-	WriteError(w http.ResponseWriter, err error)
+	// WriteError writes err in the shape the request's client expects.
+	WriteError(w http.ResponseWriter, r *http.Request, err error)
 	Services() []Service
 }
 

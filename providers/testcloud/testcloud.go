@@ -58,7 +58,7 @@ func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
 }
 
 // WriteError writes the fake cloud's own error shape.
-func (p *Provider) WriteError(w http.ResponseWriter, err error) {
+func (p *Provider) WriteError(w http.ResponseWriter, _ *http.Request, err error) {
 	w.WriteHeader(http.StatusBadRequest)
 	_ = json.NewEncoder(w).Encode(map[string]map[string]string{"error": {"reason": err.Error()}})
 }

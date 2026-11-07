@@ -12,8 +12,11 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
+	gensts "github.com/jyotipmishra/nexusstack/providers/aws/generated/sts"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
+	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
+	"github.com/jyotipmishra/nexusstack/providers/aws/services/sts"
 )
 
 // DefaultAccount is the account every caller belongs to until accounts are modeled.
@@ -60,14 +63,16 @@ func ParseAuthorization(header string) (Credential, error) {
 }
 
 type registered struct {
-	service kernel.Service
-	signing string
-	target  string
+	service    kernel.Service
+	signing    string
+	target     string // The X-Amz-Target prefix, for JSON services only.
+	writeError func(http.ResponseWriter, error)
 }
 
 // Provider routes AWS-shaped requests to their service.
 type Provider struct {
 	opts     Options
+	sts      *sts.Service
 	services []registered
 }
 
@@ -77,14 +82,21 @@ type Options struct {
 	// a valid signature from one of them. If none are set, signatures aren't checked, so
 	// dummy credentials work. That's the default, because it's a local development tool.
 	Credentials map[string]string
-	// Clock is used to reject old requests. It's required if Credentials are set.
+	// Clock is used to reject old requests and expired credentials. It defaults to the system clock.
 	Clock clock.Clock
 }
 
 // New returns the AWS provider with every supported service.
 func New(o Options) *Provider {
-	return &Provider{opts: o, services: []registered{
-		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix},
+	if o.Clock == nil {
+		o.Clock = clock.Real{}
+	}
+	tokens := sts.New()
+	return &Provider{opts: o, sts: tokens, services: []registered{
+		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
+		{service: tokens, signing: gensts.SigningName, writeError: func(w http.ResponseWriter, err error) {
+			awsquery.WriteError(w, err, gensts.XMLNamespace)
+		}},
 	}}
 }
 
@@ -103,14 +115,19 @@ func (p *Provider) Services() []kernel.Service {
 // Match finds a service from the SigV4 credential scope, which is the most reliable
 // signal, then from the X-Amz-Target header.
 func (p *Provider) Match(r *http.Request) (kernel.Service, bool) {
+	entry, ok := p.match(r)
+	return entry.service, ok
+}
+
+func (p *Provider) match(r *http.Request) (registered, bool) {
 	cred, err := ParseAuthorization(r.Header.Get("Authorization"))
 	prefix, _, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
 	for _, s := range p.services {
-		if (err == nil && cred.Service == s.signing) || prefix == s.target {
-			return s.service, true
+		if (err == nil && cred.Service == s.signing) || (s.target != "" && prefix == s.target) {
+			return s, true
 		}
 	}
-	return nil, false
+	return registered{}, false
 }
 
 // Authenticate identifies the caller, and verifies the signature if credentials are configured.
@@ -123,20 +140,52 @@ func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
 	if err != nil {
 		return kernel.Principal{}, incomplete(err.Error())
 	}
+	account := DefaultAccount
+	if strings.HasPrefix(cred.AccessKey, sts.SessionKeyPrefix) {
+		sess, found, err := p.sts.Lookup(r.Context(), cred.AccessKey)
+		if err != nil {
+			return kernel.Principal{}, err
+		}
+		if found {
+			if err := p.checkSession(r, cred, sess); err != nil {
+				return kernel.Principal{}, err
+			}
+			return principal(cred, sess.Account), nil
+		}
+	}
 	if err := p.verify(r, cred); err != nil {
 		return kernel.Principal{}, err
 	}
+	return principal(cred, account), nil
+}
+
+func principal(cred Credential, account string) kernel.Principal {
 	return kernel.Principal{
 		ID: cred.AccessKey,
 		Scope: kernel.Scope{Provider: "aws", Path: []kernel.ScopeSegment{
-			{Key: "account", Value: DefaultAccount},
+			{Key: "account", Value: account},
 			{Key: "region", Value: cred.Region},
 		}},
-	}, nil
+	}
 }
 
-// verify checks the signature, if credentials are configured. It reads the whole body, because
-// the signature covers it, then puts it back for the service.
+// checkSession applies the rules for temporary credentials this instance issued: the session
+// token must match and the credentials must not have expired. These apply whether or not
+// signatures are checked, because tests rely on them behaving as on AWS.
+func (p *Provider) checkSession(r *http.Request, cred Credential, sess sts.Session) error {
+	if r.Header.Get("X-Amz-Security-Token") != sess.Token {
+		return &awsjson.Error{Type: "InvalidClientTokenId", Status: http.StatusForbidden, Message: "The security token included in the request is invalid"}
+	}
+	if !p.opts.Clock.Now().Before(sess.Expires) {
+		return &awsjson.Error{Type: "ExpiredToken", Status: http.StatusBadRequest, Message: "The security token included in the request is expired"}
+	}
+	if len(p.opts.Credentials) == 0 {
+		return nil
+	}
+	return p.checkSignature(r, cred, sess.Secret)
+}
+
+// verify checks the signature of long-term credentials, if credentials are configured.
 func (p *Provider) verify(r *http.Request, cred Credential) error {
 	if len(p.opts.Credentials) == 0 {
 		return nil
@@ -145,6 +194,12 @@ func (p *Provider) verify(r *http.Request, cred Credential) error {
 	if !ok {
 		return &awsjson.Error{Type: "InvalidClientTokenId", Status: http.StatusForbidden, Message: "The access key isn't one this NexusStack instance recognizes"}
 	}
+	return p.checkSignature(r, cred, secret)
+}
+
+// checkSignature reads the whole body, because the signature covers it, then puts it back
+// for the service.
+func (p *Provider) checkSignature(r *http.Request, cred Credential, secret string) error {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return &awsjson.Error{Type: "RequestEntityTooLarge", Status: http.StatusRequestEntityTooLarge, Message: "The request body couldn't be read"}
@@ -153,5 +208,11 @@ func (p *Provider) verify(r *http.Request, cred Credential) error {
 	return verifySignature(r, cred, secret, body, p.opts.Clock.Now())
 }
 
-// WriteError writes err in the AWS JSON shape.
-func (p *Provider) WriteError(w http.ResponseWriter, err error) { awsjson.WriteError(w, err) }
+// WriteError writes err in the protocol of the service the request is for.
+func (p *Provider) WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	if entry, ok := p.match(r); ok {
+		entry.writeError(w, err)
+		return
+	}
+	awsjson.WriteError(w, err)
+}
