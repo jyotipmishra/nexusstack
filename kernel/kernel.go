@@ -8,13 +8,15 @@ import (
 	"net/http"
 
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 )
 
 // Kernel is the set of primitives a service receives when it starts.
 type Kernel struct {
-	Store *store.Manager
-	Clock clock.Clock
+	Store  *store.Manager
+	Clock  clock.Clock
+	Events *events.Bus
 }
 
 // ScopeSegment is one level of a provider's resource hierarchy.

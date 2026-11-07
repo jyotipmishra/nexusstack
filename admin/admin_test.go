@@ -30,8 +30,10 @@ func get(h http.Handler, host, path string) *httptest.ResponseRecorder {
 	return w
 }
 
+func noTasks() []string { return nil }
+
 func TestHealthAndReady(t *testing.T) {
-	h := New([]kernel.Service{&fakeService{name: "a"}})
+	h := New([]kernel.Service{&fakeService{name: "a"}}, noTasks)
 	for _, path := range []string{"/health", "/ready"} {
 		if w := get(h, "localhost:4751", path); w.Code != 200 {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
@@ -40,7 +42,7 @@ func TestHealthAndReady(t *testing.T) {
 }
 
 func TestReadyNamesFailingServicesWithoutDetails(t *testing.T) {
-	h := New([]kernel.Service{&fakeService{name: "good"}, &fakeService{name: "bad", err: errors.New("secret path")}})
+	h := New([]kernel.Service{&fakeService{name: "good"}, &fakeService{name: "bad", err: errors.New("secret path")}}, noTasks)
 	w := get(h, "localhost", "/ready")
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "bad") {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -51,13 +53,21 @@ func TestReadyNamesFailingServicesWithoutDetails(t *testing.T) {
 }
 
 func TestRefusesOtherHosts(t *testing.T) {
-	if w := get(New(nil), "evil.example", "/health"); w.Code != http.StatusForbidden {
+	if w := get(New(nil, noTasks), "evil.example", "/health"); w.Code != http.StatusForbidden {
 		t.Fatalf("status = %d", w.Code)
 	}
 }
 
 func TestUnknownPathIsNotFound(t *testing.T) {
-	if w := get(New(nil), "localhost", "/nope"); w.Code != http.StatusNotFound {
+	if w := get(New(nil, noTasks), "localhost", "/nope"); w.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", w.Code)
+	}
+}
+
+func TestReadyReportsDegradedBackgroundTasks(t *testing.T) {
+	h := New(nil, func() []string { return []string{"event-dispatcher"} })
+	w := get(h, "localhost", "/ready")
+	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "event-dispatcher") {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

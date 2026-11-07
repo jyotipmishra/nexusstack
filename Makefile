@@ -45,6 +45,8 @@ bench:
 # leaves timed-out mutants out of its score. The script fails if too many go unevaluated.
 mutation:
 	./scripts/mutation.sh 90 ./kernel/store
+	./scripts/mutation.sh 90 ./kernel/events
+	./scripts/mutation.sh 90 ./kernel/supervisor
 	./scripts/mutation.sh 90 ./providers/aws/protocols/awsjson
 	./scripts/mutation.sh 90 ./ingress
 	./scripts/mutation.sh 80 ./providers/aws/services/sqs
