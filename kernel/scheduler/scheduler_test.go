@@ -503,6 +503,7 @@ func TestRunFiresDueTimersAndStops(t *testing.T) {
 	cctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- e.sched.Run(cctx) }()
+	time.Sleep(5 * time.Millisecond) // Lets Run go idle, so the timer is found by its next poll.
 	e.schedule(t, Timer{Kind: "k", Key: "a", At: start})
 	deadline := time.Now().Add(5 * time.Second)
 	for fires.Load() == 0 {

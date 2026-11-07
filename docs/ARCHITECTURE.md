@@ -46,7 +46,7 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Image size | 17 MB | No target |
 | `SendMessage` through the AWS SDK, HTTP and SQLite | About 2,200 per second, p50 0.4 ms, p99 1.1 ms | p99 under 5 ms, excluding disk I/O |
 | In-process startup with one service | About 4 ms | Under 1 s |
-| Blob writes of 1 MB, each flushed to disk | About 22 MB per second. Flushing is deliberate, so a power loss can't leave a damaged blob under a valid name | No target yet |
+| Blob writes of 1 MB, each flushed to disk | About 22 MB per second, against about 200 on CI's Linux machine, so flushing is much slower on macOS. It's deliberate, so a power loss can't leave a damaged blob under a valid name | No target yet |
 | Event delivery with one publisher pausing 200 µs between writes | Kept up, at about 1,500 events per second | No target yet |
 | Event delivery with one publisher in a tight loop | A backlog builds during the burst (about 9,600 writes per second, 500 delivered per second). It then clears at about 14,000 per second | No target yet |
 
