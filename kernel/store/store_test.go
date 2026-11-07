@@ -199,3 +199,24 @@ func TestMigrateAcceptsCurrentVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationLock(t *testing.T) {
+	one, two := []string{"A"}, []string{"A", "B"}
+	lock := MigrationSums(two)
+	if err := CheckMigrationLock(lock, two); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		lock       string
+		migrations []string
+		want       string
+	}{
+		"edited":  {lock, []string{"A", "changed"}, "migration 2 has changed"},
+		"removed": {lock, one, "migration 2 was removed"},
+		"added":   {MigrationSums(one), two, "missing migration 2"},
+	} {
+		if err := CheckMigrationLock(tc.lock, tc.migrations); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}

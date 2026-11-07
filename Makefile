@@ -5,12 +5,16 @@ EXCLUDE := $(MODULE)/internal/nexustest/
 # These must reach 100% from their own tests, not as a side effect of a large test.
 FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
-.PHONY: all generate lint test race coverage fuzz bench perf mutation docker-smoke clean
+.PHONY: all generate check lint test race coverage fuzz bench perf mutation docker-smoke clean
 
-all: lint coverage
+all: lint check coverage
 
 generate:
 	go run ./cmd/nexus-codegen providers/aws/models/sqs.json sqs providers/aws/generated/sqs
+
+# Feature gates: a new operation, connection, parser or kernel package can't skip its tests.
+check:
+	go run ./cmd/nexus-dev check
 
 lint:
 	@unformatted="$$(gofmt -l .)"; if [ -n "$$unformatted" ]; then echo "gofmt needed:"; echo "$$unformatted"; exit 1; fi
@@ -51,6 +55,7 @@ perf:
 # leaves timed-out mutants out of its score. The script fails if too many go unevaluated.
 mutation:
 	./scripts/mutation.sh 90 ./kernel/store
+	./scripts/mutation.sh 90 ./kernel/clock
 	./scripts/mutation.sh 90 ./kernel/secret
 	./scripts/mutation.sh 90 ./kernel/tlsca
 	./scripts/mutation.sh 90 ./providers/aws '(codegen|generated|protocols|services)/'
@@ -62,6 +67,7 @@ mutation:
 	./scripts/mutation.sh 90 ./ingress
 	./scripts/mutation.sh 80 ./providers/aws/services/sqs
 	./scripts/mutation.sh 80 ./admin
+	./scripts/mutation.sh 80 ./internal/tools/devtool
 
 docker-smoke:
 	docker build -t nexus:dev .

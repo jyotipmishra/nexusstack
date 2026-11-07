@@ -34,8 +34,9 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Supervisor | Built, and it runs the event bus. Readiness reports a task that keeps failing. It covers background tasks only: a service whose requests keep panicking isn't marked degraded yet |
 | Scheduler | Built, and it runs in the server. SQS uses it to remove expired messages |
 | Blob store | Built, and available to services. Nothing uses it until S3 arrives in M1. Unreferenced blobs are removed only when a caller runs its garbage collection, which nothing does yet |
+| `nexus-dev` and feature gates | Built, and run in CI. See [what the gates check](TESTING.md#6-adding-a-new-feature) and the generated [coverage table](COVERAGE.md) |
 | Performance floors | Built, and run in CI. They catch large regressions only, because CI machines vary |
-| **Not started in M0** | Container driver, snapshots, telemetry, `nexus-dev` scaffolding, the CLI's other commands, CI feature gates |
+| **Not started in M0** | Container driver, snapshots, telemetry, the CLI's other commands |
 
 **Measured on the development machine (x86_64 Mac):**
 

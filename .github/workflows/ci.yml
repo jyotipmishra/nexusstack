@@ -28,6 +28,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make lint
+      - run: make check
       - run: make coverage
       - name: Generated code matches the API model
         run: make generate && git diff --exit-code providers/aws/generated

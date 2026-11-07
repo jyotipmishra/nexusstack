@@ -23,6 +23,7 @@ You need Go, plus Docker for the image test.
 | Command | What it does |
 |---|---|
 | `make` | Lint, all tests and the 100% coverage gate |
+| `make check` | Run the feature gates |
 | `make generate` | Regenerate service code from the AWS models |
 | `make fuzz` | Fuzz the parsers |
 | `make mutation` | Check that the tests catch deliberately broken code |
@@ -30,11 +31,14 @@ You need Go, plus Docker for the image test.
 | `make bench` | Run the performance benchmarks |
 | `make docker-smoke` | Build the image and test it through Compose |
 
+To add an operation, run `go run ./cmd/nexus-dev new operation sqs ChangeMessageVisibility`, and follow what it prints.
+
 ## Docs
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Install guide](docs/INSTALL.md)
 - [Testing strategy](docs/TESTING.md)
+- [API coverage](docs/COVERAGE.md)
 - [Dashboard spec](docs/DASHBOARD.md)
 
 The AWS API model in `providers/aws/models` comes from [aws-sdk-go-v2](https://github.com/aws/aws-sdk-go-v2) (Apache 2.0), at the commit in `SOURCE_COMMIT`.

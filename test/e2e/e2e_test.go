@@ -478,6 +478,7 @@ func TestToolBinariesRun(t *testing.T) {
 		{"nexus", []string{"not-a-command"}, 2},
 		{"nexus-codegen", nil, 2},
 		{"covergate", nil, 2},
+		{"nexus-dev", nil, 2},
 	} {
 		cmd := exec.Command(filepath.Join(binDir, tc.bin), tc.args...)
 		cmd.Env = append(os.Environ(), "GOCOVERDIR="+goCoverDir(t))

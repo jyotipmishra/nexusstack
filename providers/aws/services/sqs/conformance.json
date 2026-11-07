@@ -1,0 +1,52 @@
+{
+  "operations": {
+    "CreateQueue": {
+      "level": "partial",
+      "gaps": "Standard queues only. Supports VisibilityTimeout, DelaySeconds, MessageRetentionPeriod and ReceiveMessageWaitTimeSeconds. Other attributes and tags are rejected.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestCreateQueueValidation"]
+    },
+    "DeleteMessage": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestDeleteMessage"]
+    },
+    "DeleteQueue": {
+      "level": "partial",
+      "gaps": "Deletes at once, without the delay AWS can apply before a name can be reused.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestDeleteQueueRemovesItsMessages"]
+    },
+    "GetQueueUrl": {
+      "level": "partial",
+      "gaps": "QueueOwnerAWSAccountId is ignored.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestGetQueueUrl"]
+    },
+    "ListQueues": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestListQueues"]
+    },
+    "PurgeQueue": {
+      "level": "partial",
+      "gaps": "Doesn't enforce the limit of one purge per 60 seconds.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestPurgeQueue"]
+    },
+    "ReceiveMessage": {
+      "level": "partial",
+      "gaps": "Message attributes and system attributes aren't returned. ReceiveRequestAttemptId is ignored.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestReceiveValidation"]
+    },
+    "SendMessage": {
+      "level": "partial",
+      "gaps": "Message attributes, groups and deduplication are rejected. The message size limit isn't enforced beyond the 64 MB request limit.",
+      "sdkTests": ["TestSDKRoundTrip"],
+      "errorTests": ["TestSendValidation"]
+    }
+  }
+}
