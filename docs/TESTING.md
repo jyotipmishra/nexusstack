@@ -112,7 +112,7 @@ Mutation scores are a starting proposal, to be adjusted after the first real mea
 | **Crash and recovery** | Killing the process mid-write loses nothing acknowledged | Nightly | Under 20 min |
 | **Upgrades** | State from every earlier release migrates correctly | Merge | Under 5 min |
 | **Live AWS parity** | NexusStack still matches real AWS | Nightly, in an isolated account with a budget cap | Under 30 min |
-| **Performance** | Startup, memory and latency stay on target | Nightly; fails on a 10% regression | Under 15 min |
+| **Performance** | Throughput and startup stay above loose floors | Every PR; fails on a large regression | Under 10 min |
 
 These budgets are targets, and PR tests run in parallel so that the whole gate stays under 15 minutes.
 
@@ -193,6 +193,7 @@ The pipeline runs in [ci.yml](../.github/workflows/ci.yml) and [release.yml](../
 - **Passing CI can't be enforced yet.** GitHub requires a paid plan or a public repository for branch protection, so CI reports failures but can't block a merge. Until that changes, don't merge a pull request unless the `CI passed` check is green. When it becomes possible, require that one check.
 - **No merge queue,** which needs a GitHub organization.
 - **Mutation testing covers whole packages,** rather than only changed lines, on every run. That's still fast enough.
+- **Performance checks catch large regressions only.** Shared CI machines vary too much to detect a 10% change reliably, so the floors in `test/perf` are set well below measured results. Memory isn't checked yet.
 - **Linux x86_64 only.** arm64 and macOS tests aren't running yet, although the image does build for arm64.
 
 ## 6. Adding a new feature

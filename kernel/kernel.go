@@ -7,16 +7,23 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/kernel/events"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 )
 
 // Kernel is the set of primitives a service receives when it starts.
 type Kernel struct {
-	Store  *store.Manager
-	Clock  clock.Clock
-	Events *events.Bus
+	Store     *store.Manager
+	Clock     clock.Clock
+	Events    *events.Bus
+	Scheduler *scheduler.Scheduler
+	Blobs     *blob.Store
+	// Draining closes when shutdown begins, so requests that wait, such as long polls,
+	// can return early instead of holding up the shutdown.
+	Draining <-chan struct{}
 }
 
 // ScopeSegment is one level of a provider's resource hierarchy.

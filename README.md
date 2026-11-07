@@ -26,6 +26,7 @@ You need Go, plus Docker for the image test.
 | `make generate` | Regenerate service code from the AWS models |
 | `make fuzz` | Fuzz the parsers |
 | `make mutation` | Check that the tests catch deliberately broken code |
+| `make perf` | Fail on a large performance regression |
 | `make bench` | Run the performance benchmarks |
 | `make docker-smoke` | Build the image and test it through Compose |
 
