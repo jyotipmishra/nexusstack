@@ -5,7 +5,7 @@ EXCLUDE := $(MODULE)/internal/nexustest/
 # These must reach 100% from their own tests, not as a side effect of a large test.
 FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
-.PHONY: all generate lint test race coverage fuzz bench mutation docker-smoke clean
+.PHONY: all generate lint test race coverage fuzz bench perf mutation docker-smoke clean
 
 all: lint coverage
 
@@ -36,15 +36,22 @@ fuzz:
 	go test -run=^$$ -fuzz=FuzzParseAuthorization -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws
 	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsjson
 	go test -run=^$$ -fuzz=FuzzHostAllowed -fuzztime=$(or $(FUZZTIME),20s) ./ingress
+	go test -run=^$$ -fuzz=FuzzOpenNeverEscapes -fuzztime=$(or $(FUZZTIME),20s) ./kernel/blob
 
 bench:
-	go test -run=^$$ -bench=. -benchmem ./providers/aws/services/sqs
+	go test -run=^$$ -bench=. -benchmem ./providers/aws/services/sqs ./kernel/events ./kernel/blob
+
+# Fails on a large performance regression. See test/perf for the limits and why they're loose.
+perf:
+	NEXUS_PERF=1 go test -count=1 -v ./test/perf
 
 # Foundations must score at least 90%, everything else 80%. GOFLAGS forces a real baseline:
 # a cached test run looks instant, which makes nearly every mutant time out, and the tool
 # leaves timed-out mutants out of its score. The script fails if too many go unevaluated.
 mutation:
 	./scripts/mutation.sh 90 ./kernel/store
+	./scripts/mutation.sh 90 ./kernel/blob
+	./scripts/mutation.sh 90 ./kernel/scheduler
 	./scripts/mutation.sh 90 ./kernel/events
 	./scripts/mutation.sh 90 ./kernel/supervisor
 	./scripts/mutation.sh 90 ./providers/aws/protocols/awsjson

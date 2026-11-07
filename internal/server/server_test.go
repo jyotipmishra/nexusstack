@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"net/http"
@@ -9,11 +10,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 )
 
@@ -153,17 +157,82 @@ func TestListenerFailureEndsRun(t *testing.T) {
 	}
 }
 
-func TestUnusableDataDirectoryIsNotFatalUntilUsed(t *testing.T) {
-	// The store opens lazily, so a service that needs it reports the failure from Start.
+func TestUnusableDataDirectoryFailsAtStartup(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	cfg := config(t)
 	cfg.DataDir = filepath.Join(file, "sub")
-	cfg.Ready = func(string, string) { cancel() }
-	if err := Run(ctx, cfg); err != nil {
+	if err := Run(context.Background(), cfg); err == nil || !strings.Contains(err.Error(), "blob store") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// kernelService captures the kernel the server provides and uses each primitive.
+type kernelService struct {
+	fakeService
+	started func(context.Context, kernel.Kernel) error
+}
+
+func (s *kernelService) Start(ctx context.Context, k kernel.Kernel) error { return s.started(ctx, k) }
+
+// TestServerProvidesWorkingPrimitives checks the wiring: services get a blob store, a running
+// scheduler and a drain signal that closes at shutdown.
+func TestServerProvidesWorkingPrimitives(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fired := make(chan struct{})
+	var draining <-chan struct{}
+	var hash string
+	var blobs *blob.Store
+	svc := &kernelService{started: func(ctx context.Context, k kernel.Kernel) error {
+		draining, blobs = k.Draining, k.Blobs
+		ref, err := k.Blobs.Put(strings.NewReader("content"))
+		if err != nil {
+			return err
+		}
+		hash = ref.SHA256
+		db, err := k.Store.Open("wiring")
+		if err != nil {
+			return err
+		}
+		if err := store.Migrate(ctx, db, []string{scheduler.Migration}); err != nil {
+			return err
+		}
+		k.Scheduler.Register(db)
+		k.Scheduler.Handle("k", func(context.Context, scheduler.Timer) error { close(fired); return nil })
+		return store.InTx(ctx, db, func(tx *sql.Tx) error {
+			return scheduler.Schedule(ctx, tx, scheduler.Timer{Kind: "k", Key: "a", At: k.Clock.Now()})
+		})
+	}}
+	cfg := config(t, svc)
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	select {
+	case <-fired:
+	case err := <-done:
+		t.Fatalf("server stopped early: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the scheduler never fired the timer")
+	}
+	select {
+	case <-draining:
+		t.Fatal("draining closed before shutdown")
+	default:
+	}
+	r, err := blobs.Open(hash)
+	if err != nil {
 		t.Fatal(err)
+	}
+	_ = r.Close()
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-draining:
+	default:
+		t.Fatal("draining should close at shutdown")
 	}
 }

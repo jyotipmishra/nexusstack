@@ -1,8 +1,8 @@
 // Package sqs implements the behavior of Amazon SQS on top of the shared kernel.
 //
-// Known gaps, so the level for these operations is partial: standard queues only,
-// no message attributes, long polling returns immediately, and message size limits
-// aren't enforced beyond the ingress limit. Unsupported inputs return a clear error.
+// Known gaps, so the level for these operations is partial: standard queues only, no
+// message attributes, and message size limits aren't enforced beyond the ingress limit.
+// Unsupported inputs return a clear error.
 package sqs
 
 import (
@@ -19,9 +19,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -33,6 +36,13 @@ const (
 	maxDelay          = 900
 	maxReceive        = 10
 	maxListResults    = 1000
+	defaultRetention  = 345600 // Four days, as on AWS.
+	minRetention      = 60
+	maxRetention      = 1209600
+	maxWait           = 20
+
+	expireTimerKind = "sqs.expire-messages"
+	expireEvery     = time.Minute
 )
 
 var (
@@ -62,6 +72,11 @@ CREATE TABLE messages (
 );
 CREATE INDEX messages_ready ON messages (queue_id, visible_at, seq);
 CREATE INDEX messages_receipt ON messages (queue_id, receipt);
+`, scheduler.Migration + `
+ALTER TABLE queues ADD COLUMN retention INTEGER NOT NULL DEFAULT 345600;
+ALTER TABLE queues ADD COLUMN wait INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 9223372036854775807;
+CREATE INDEX messages_expiry ON messages (expires_at);
 `}
 
 // implemented lists the operations with real behavior. Every other operation
@@ -80,13 +95,16 @@ var implemented = map[string]kernel.Level{
 // Service is the SQS service.
 type Service struct {
 	gen.Unimplemented
-	db    *sql.DB
-	clock clock.Clock
-	ops   map[string]awsjson.Operation
+	db       *sql.DB
+	clock    clock.Clock
+	ops      map[string]awsjson.Operation
+	draining <-chan struct{}
+	mu       sync.Mutex
+	changed  map[int64]chan struct{} // Closed to wake long polls when a queue gets a message.
 }
 
 // New returns an SQS service, ready to be started.
-func New() *Service { return &Service{} }
+func New() *Service { return &Service{changed: map[int64]chan struct{}{}} }
 
 // Descriptor reports the conformance level of every operation in the API.
 func (s *Service) Descriptor() kernel.ServiceDescriptor {
@@ -109,8 +127,19 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	if err := store.Migrate(ctx, db, migrations); err != nil {
 		return err
 	}
-	s.db, s.clock, s.ops = db, k.Clock, gen.Operations(s)
-	return nil
+	s.db, s.clock, s.ops, s.draining = db, k.Clock, gen.Operations(s), k.Draining
+	k.Scheduler.Register(db)
+	k.Scheduler.Handle(expireTimerKind, s.expireMessages)
+	return store.InTx(ctx, db, func(tx *sql.Tx) error {
+		return scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: expireTimerKind, Key: "all", At: k.Clock.Now().Add(expireEvery), Every: expireEvery})
+	})
+}
+
+// expireMessages removes messages past their retention period. ReceiveMessage already skips
+// them, so this only reclaims the storage.
+func (s *Service) expireMessages(ctx context.Context, _ scheduler.Timer) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE expires_at <= ?`, s.nowMillis())
+	return err
 }
 
 // Stop has nothing to release, because the kernel owns the database.
@@ -140,9 +169,16 @@ func queueURL(ctx context.Context, name string) string {
 func (s *Service) nowMillis() int64 { return s.clock.Now().UnixMilli() }
 
 type queue struct {
-	id         int64
+	id int64
+	attributes
+}
+
+// attributes holds the queue settings this build supports.
+type attributes struct {
 	visibility int32
 	delay      int32
+	retention  int32
+	wait       int32
 }
 
 // lookup finds the queue a URL refers to, within the caller's account and region.
@@ -154,47 +190,54 @@ func (s *Service) lookup(ctx context.Context, queueURL string) (queue, error) {
 	}
 	account, region := scope(ctx)
 	err = s.db.QueryRowContext(ctx,
-		`SELECT id, visibility, delay FROM queues WHERE account = ? AND region = ? AND name = ?`,
-		account, region, path.Base(u.Path)).Scan(&q.id, &q.visibility, &q.delay)
+		`SELECT id, visibility, delay, retention, wait FROM queues WHERE account = ? AND region = ? AND name = ?`,
+		account, region, path.Base(u.Path)).Scan(&q.id, &q.visibility, &q.delay, &q.retention, &q.wait)
 	if errors.Is(err, sql.ErrNoRows) {
 		return q, gen.NewQueueDoesNotExistError("The specified queue does not exist")
 	}
 	return q, err
 }
 
-func inRange(name string, value, limit int32) error {
-	if value < 0 || value > limit {
-		return awsjson.InvalidParameter(name + " must be between 0 and " + strconv.Itoa(int(limit)))
+func between(name string, value, low, high int32) error {
+	if value < low || value > high {
+		return awsjson.InvalidParameter(name + " must be between " + strconv.Itoa(int(low)) + " and " + strconv.Itoa(int(high)))
 	}
 	return nil
 }
 
-func parseAttribute(name, value string, limit int32) (int32, error) {
+func inRange(name string, value, limit int32) error { return between(name, value, 0, limit) }
+
+func parseAttribute(name, value string, low, high int32) (int32, error) {
 	n, err := strconv.ParseInt(value, 10, 32)
 	if err != nil {
 		return 0, awsjson.InvalidParameter(name + " must be a whole number")
 	}
-	return int32(n), inRange(name, int32(n), limit)
+	return int32(n), between(name, int32(n), low, high)
 }
 
 // parseAttributes reads the queue attributes this build supports. An attribute it can't
 // honor is rejected, because ignoring it would change how the application behaves.
-func parseAttributes(attrs map[string]string) (visibility, delay int32, err error) {
-	visibility = defaultVisibility
+func parseAttributes(attrs map[string]string) (attributes, error) {
+	out := attributes{visibility: defaultVisibility, retention: defaultRetention}
 	for name, value := range attrs {
+		var err error
 		switch name {
 		case "VisibilityTimeout":
-			visibility, err = parseAttribute(name, value, maxVisibility)
+			out.visibility, err = parseAttribute(name, value, 0, maxVisibility)
 		case "DelaySeconds":
-			delay, err = parseAttribute(name, value, maxDelay)
+			out.delay, err = parseAttribute(name, value, 0, maxDelay)
+		case "MessageRetentionPeriod":
+			out.retention, err = parseAttribute(name, value, minRetention, maxRetention)
+		case "ReceiveMessageWaitTimeSeconds":
+			out.wait, err = parseAttribute(name, value, 0, maxWait)
 		default:
 			err = awsjson.Unsupported("The queue attribute " + name)
 		}
 		if err != nil {
-			return 0, 0, err
+			return attributes{}, err
 		}
 	}
-	return visibility, delay, nil
+	return out, nil
 }
 
 // CreateQueue creates a queue. Repeating a call with the same attributes succeeds.
@@ -205,21 +248,22 @@ func (s *Service) CreateQueue(ctx context.Context, in *gen.CreateQueueRequest) (
 	if !validQueueName.MatchString(in.QueueName) {
 		return nil, awsjson.InvalidParameter("Queue names can have up to 80 letters, numbers, hyphens and underscores")
 	}
-	visibility, delay, err := parseAttributes(in.Attributes)
+	want, err := parseAttributes(in.Attributes)
 	if err != nil {
 		return nil, err
 	}
 	account, region := scope(ctx)
-	var gotVisibility, gotDelay int32
+	var got attributes
 	err = s.db.QueryRowContext(ctx, `
-		INSERT INTO queues (account, region, name, visibility, delay) VALUES (?, ?, ?, ?, ?)
+		INSERT INTO queues (account, region, name, visibility, delay, retention, wait) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (account, region, name) DO UPDATE SET name = excluded.name
-		RETURNING visibility, delay`,
-		account, region, in.QueueName, visibility, delay).Scan(&gotVisibility, &gotDelay)
+		RETURNING visibility, delay, retention, wait`,
+		account, region, in.QueueName, want.visibility, want.delay, want.retention, want.wait).
+		Scan(&got.visibility, &got.delay, &got.retention, &got.wait)
 	if err != nil {
 		return nil, err
 	}
-	if gotVisibility != visibility || gotDelay != delay {
+	if got != want {
 		return nil, gen.NewQueueNameExistsError("A queue with this name already exists with different attributes")
 	}
 	return &gen.CreateQueueResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil
@@ -324,13 +368,14 @@ func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (
 			return nil, err
 		}
 	}
-	id, sum := rand.Text(), checksum(in.MessageBody)
+	id, sum, now := rand.Text(), checksum(in.MessageBody), s.nowMillis()
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO messages (queue_id, id, body, md5, visible_at) VALUES (?, ?, ?, ?, ?)`,
-		q.id, id, in.MessageBody, sum, s.nowMillis()+int64(delay)*1000)
+		`INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		q.id, id, in.MessageBody, sum, now+int64(delay)*1000, now+int64(q.retention)*1000)
 	if err != nil {
 		return nil, err
 	}
+	s.wake(q.id)
 	return &gen.SendMessageResult{MessageId: id, MD5OfMessageBody: sum}, nil
 }
 
@@ -342,7 +387,7 @@ type readyMessage struct {
 func selectReady(ctx context.Context, tx *sql.Tx, queueID, now int64, limit int32) ([]readyMessage, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT seq, id, body, md5 FROM messages
-		WHERE queue_id = ? AND visible_at <= ? ORDER BY seq LIMIT ?`, queueID, now, limit)
+		WHERE queue_id = ? AND visible_at <= ? AND expires_at > ? ORDER BY seq LIMIT ?`, queueID, now, now, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -358,14 +403,42 @@ func selectReady(ctx context.Context, tx *sql.Tx, queueID, now int64, limit int3
 	return ready, rows.Err()
 }
 
-// ReceiveMessage returns ready messages and hides them for the visibility timeout. The
-// selection and the update share a transaction, so a message can't go to two callers.
+// wake tells long polls that a queue has a new message.
+func (s *Service) wake(queueID int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ch, ok := s.changed[queueID]; ok {
+		close(ch)
+		delete(s.changed, queueID)
+	}
+}
+
+// changedSignal returns a channel that closes when the queue next gets a message.
+func (s *Service) changedSignal(queueID int64) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch, ok := s.changed[queueID]
+	if !ok {
+		ch = make(chan struct{})
+		s.changed[queueID] = ch
+	}
+	return ch
+}
+
+// ReceiveMessage returns ready messages and hides them for the visibility timeout. If there
+// are none and the caller allows a wait, it holds the request until a message arrives or
+// becomes visible, the wait ends, the client leaves or NexusStack begins shutting down.
 func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequest) (*gen.ReceiveMessageResult, error) {
 	limit := int32(1)
 	if in.MaxNumberOfMessages != nil {
 		limit = *in.MaxNumberOfMessages
 		if limit < 1 || limit > maxReceive {
 			return nil, awsjson.InvalidParameter("MaxNumberOfMessages must be between 1 and 10")
+		}
+	}
+	if in.WaitTimeSeconds != nil {
+		if err := inRange("WaitTimeSeconds", *in.WaitTimeSeconds, maxWait); err != nil {
+			return nil, err
 		}
 	}
 	q, err := s.lookup(ctx, in.QueueUrl)
@@ -379,10 +452,52 @@ func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequ
 			return nil, err
 		}
 	}
-	out := &gen.ReceiveMessageResult{}
+	wait := q.wait
+	if in.WaitTimeSeconds != nil {
+		wait = *in.WaitTimeSeconds
+	}
+	deadline := s.clock.Now().Add(time.Duration(wait) * time.Second)
+	for {
+		// Taken before looking, so a message sent right after the look still wakes this call.
+		changed := s.changedSignal(q.id)
+		messages, err := s.receiveOnce(ctx, q.id, visibility, limit)
+		if err != nil {
+			return nil, err
+		}
+		out := &gen.ReceiveMessageResult{Messages: messages}
+		remaining := deadline.Sub(s.clock.Now())
+		if len(messages) > 0 || remaining <= 0 {
+			return out, nil
+		}
+		select {
+		case <-changed:
+		case <-s.clock.After(s.untilNextVisible(ctx, q.id, remaining)):
+		case <-ctx.Done():
+			return out, nil
+		case <-s.draining:
+			return out, nil
+		}
+	}
+}
+
+// untilNextVisible returns how long to wait before a hidden message reappears, capped at
+// remaining. If the lookup fails, the long poll simply waits for the whole remaining time.
+func (s *Service) untilNextVisible(ctx context.Context, queueID int64, remaining time.Duration) time.Duration {
 	now := s.nowMillis()
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		ready, err := selectReady(ctx, tx, q.id, now, limit)
+	next := now + remaining.Milliseconds()
+	_ = s.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MIN(visible_at), ?) FROM messages WHERE queue_id = ? AND visible_at > ? AND expires_at > ?`,
+		next, queueID, now, now).Scan(&next)
+	return min(time.Duration(next-now)*time.Millisecond, remaining)
+}
+
+// receiveOnce selects and hides ready messages in one transaction, so a message can't go to
+// two callers.
+func (s *Service) receiveOnce(ctx context.Context, queueID int64, visibility, limit int32) ([]gen.Message, error) {
+	var messages []gen.Message
+	now := s.nowMillis()
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		ready, err := selectReady(ctx, tx, queueID, now, limit)
 		if err != nil {
 			return err
 		}
@@ -394,14 +509,11 @@ func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequ
 			if err != nil {
 				return err
 			}
-			out.Messages = append(out.Messages, m.msg)
+			messages = append(messages, m.msg)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return messages, err
 }
 
 // DeleteMessage deletes a received message. As on AWS, deleting one that's already

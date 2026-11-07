@@ -118,6 +118,75 @@ func TestSDKRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSDKLongPollAndRetention(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := client(nx.Endpoint), context.Background()
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{
+		QueueName:  aws.String("waiting"),
+		Attributes: map[string]string{"MessageRetentionPeriod": "60"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	received := make(chan *sqs.ReceiveMessageOutput, 1)
+	go func() {
+		out, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 20})
+		if err != nil {
+			t.Error(err)
+		}
+		received <- out
+	}()
+	time.Sleep(50 * time.Millisecond) // Gives the long poll time to begin waiting.
+	if _, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("woke you")}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case out := <-received:
+		if out == nil || len(out.Messages) != 1 || *out.Messages[0].Body != "woke you" {
+			t.Fatalf("%+v", out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the long poll didn't return when a message arrived")
+	}
+
+	if _, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("expires")}); err != nil {
+		t.Fatal(err)
+	}
+	nx.Clock.Advance(time.Minute)
+	gone, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl})
+	if err != nil || len(gone.Messages) != 0 {
+		t.Fatalf("after retention: %+v, %v", gone, err)
+	}
+}
+
+// TestShutdownDoesNotWaitForLongPolls checks that a 20-second long poll doesn't hold up a
+// graceful stop of the real binary.
+func TestShutdownDoesNotWaitForLongPolls(t *testing.T) {
+	p, ctx := startBinary(t, t.TempDir()), context.Background()
+	c := client(p.data)
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("q")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{})
+	go func() {
+		_, _ = c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, WaitTimeSeconds: 20})
+		close(finished)
+	}()
+	time.Sleep(200 * time.Millisecond) // Gives the long poll time to begin waiting.
+	began := time.Now()
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.cmd.Wait(); err != nil {
+		t.Fatalf("graceful stop returned %v", err)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("shutdown took %v", took)
+	}
+	<-finished
+}
+
 func TestSDKSeesTypedErrors(t *testing.T) {
 	nx := nexustest.Start(t)
 	c, ctx := client(nx.Endpoint), context.Background()

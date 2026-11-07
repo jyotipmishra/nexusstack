@@ -46,6 +46,13 @@ func TestUncoveredBlocksAreSorted(t *testing.T) {
 	}
 }
 
+func TestBlocksWithNoStatementsAreIgnored(t *testing.T) {
+	rep, err := Check(strings.NewReader("m/a.go:1.1,2.2 0 0\nm/a.go:3.1,4.2 1 1\n"), nil, nil)
+	if err != nil || len(rep.Uncovered) != 0 || rep.Total != 1 || rep.Covered != 1 {
+		t.Fatalf("%+v, %v", rep, err)
+	}
+}
+
 func TestEmptyProfileIsComplete(t *testing.T) {
 	if got := (Report{}).Percent(); got != 100 {
 		t.Fatalf("percent = %v", got)

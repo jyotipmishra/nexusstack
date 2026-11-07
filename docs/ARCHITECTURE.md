@@ -22,7 +22,7 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Ingress with Host and Origin checks, body limit and panic containment | Built |
 | Admin API | Health and readiness only; no token auth yet, because there's nothing sensitive on it |
 | Code generator for the AWS JSON protocol | Built, covering all 23 SQS operations |
-| SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes or long polling |
+| SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes. Long polling and message expiry work |
 | AWS provider | Reads the SigV4 credential scope, but doesn't verify signatures yet |
 | Fake second provider (`testcloud`) | Built, and runs through the real server |
 | Docker image and Core mode Compose file | Built and tested locally |
@@ -31,7 +31,10 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Release workflow | Written, but hasn't run. A version tag runs the full pipeline, then publishes the image |
 | Event bus and outbox | Built, and running in the server. Only `testcloud` publishes events so far, because no AWS service needs them yet |
 | Supervisor | Built, and it runs the event bus. Readiness reports a task that keeps failing. It covers background tasks only: a service whose requests keep panicking isn't marked degraded yet |
-| **Not started in M0** | Blob store, scheduler, container driver, snapshots, telemetry, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
+| Scheduler | Built, and it runs in the server. SQS uses it to remove expired messages |
+| Blob store | Built, and available to services. Nothing uses it until S3 arrives in M1. Unreferenced blobs are removed only when a caller runs its garbage collection, which nothing does yet |
+| Performance floors | Built, and run in CI. They catch large regressions only, because CI machines vary |
+| **Not started in M0** | Container driver, snapshots, telemetry, `nexus-dev` scaffolding, TLS, the CLI's other commands, CI feature gates |
 
 **Measured on the development machine (x86_64 Mac):**
 
@@ -41,6 +44,9 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Send, receive and delete at service level | About 552 µs (about 1,800 per second) | No target yet |
 | Idle memory in Docker | About 10 MB, with one service | Under 150 MB |
 | Image size | 17 MB | No target |
+| `SendMessage` through the AWS SDK, HTTP and SQLite | About 2,200 per second, p50 0.4 ms, p99 1.1 ms | p99 under 5 ms, excluding disk I/O |
+| In-process startup with one service | About 4 ms | Under 1 s |
+| Blob writes of 1 MB, each flushed to disk | About 22 MB per second, against about 200 on CI's Linux machine, so flushing is much slower on macOS. It's deliberate, so a power loss can't leave a damaged blob under a valid name | No target yet |
 | Event delivery with one publisher pausing 200 µs between writes | Kept up, at about 1,500 events per second | No target yet |
 | Event delivery with one publisher in a tight loop | A backlog builds during the burst (about 9,600 writes per second, 500 delivered per second). It then clears at about 14,000 per second | No target yet |
 

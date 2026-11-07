@@ -98,7 +98,9 @@ func Check(profile io.Reader, exclude []string, exceptions []Exception) (Report,
 		if err != nil {
 			return rep, err
 		}
-		if excluded(b.File, exclude) {
+		// A block with no statements, such as an empty select case, has nothing to test. Counting
+		// it would make the gate depend on which branch a timing-sensitive test happened to take.
+		if excluded(b.File, exclude) || b.Stmts == 0 {
 			continue
 		}
 		if existing, ok := merged[loc]; ok {

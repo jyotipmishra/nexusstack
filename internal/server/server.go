@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/jyotipmishra/nexusstack/admin"
 	"github.com/jyotipmishra/nexusstack/ingress"
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/kernel/events"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/kernel/supervisor"
 )
@@ -47,8 +50,14 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	for _, p := range cfg.Providers {
 		services = append(services, p.Services()...)
 	}
+	blobs := blob.New(filepath.Join(cfg.DataDir, "blobs"), cfg.Clock)
+	if err := blobs.Init(); err != nil {
+		return fmt.Errorf("prepare the blob store: %w", err)
+	}
 	bus := events.NewBus(events.DefaultOptions(cfg.Clock))
-	k := kernel.Kernel{Store: stores, Clock: cfg.Clock, Events: bus}
+	sched := scheduler.New(scheduler.DefaultOptions(cfg.Clock))
+	draining := make(chan struct{})
+	k := kernel.Kernel{Store: stores, Clock: cfg.Clock, Events: bus, Scheduler: sched, Blobs: blobs, Draining: draining}
 	for i, s := range services {
 		if startErr := s.Start(ctx, k); startErr != nil {
 			return errors.Join(fmt.Errorf("start %s: %w", s.Descriptor().Name, startErr), stopAll(services[:i]))
@@ -68,6 +77,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	dataSrv := &http.Server{Handler: ingress.New(cfg.Providers, maxBodyBytes), ReadHeaderTimeout: readHeaderLimit}
 	sup := supervisor.New(supervisor.DefaultOptions(cfg.Clock))
 	sup.Add(supervisor.Task{Name: "event-dispatcher", Run: bus.Run})
+	sup.Add(supervisor.Task{Name: "scheduler", Run: sched.Run})
 	adminSrv := &http.Server{Handler: admin.New(services, sup.Degraded), ReadHeaderTimeout: readHeaderLimit}
 	// Background work outlives the HTTP servers, so requests in flight can still publish.
 	supCtx, stopSup := context.WithCancel(context.WithoutCancel(ctx))
@@ -87,6 +97,7 @@ func Run(ctx context.Context, cfg Config) (err error) {
 	case serveErr = <-failed:
 		serveErr = fmt.Errorf("server stopped: %w", serveErr)
 	}
+	close(draining)
 	shutdown, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
 	err = errors.Join(serveErr, dataSrv.Shutdown(shutdown), adminSrv.Shutdown(shutdown))

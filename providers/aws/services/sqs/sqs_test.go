@@ -19,6 +19,7 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -27,6 +28,7 @@ import (
 type env struct {
 	s     *Service
 	clock *clock.Fake
+	sched *scheduler.Scheduler
 	ctx   context.Context
 }
 
@@ -40,11 +42,12 @@ func start(t testing.TB, dir string) *env {
 	t.Cleanup(func() { _ = m.Close() })
 	fake := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	s := New()
-	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake}); err != nil {
+	sched := scheduler.New(scheduler.DefaultOptions(fake))
+	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: sched}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := kernel.WithPrincipal(context.Background(), principal("111", "us-east-1"))
-	return &env{s: s, clock: fake, ctx: context.WithValue(ctx, hostKey{}, "localhost:4750")}
+	return &env{s: s, clock: fake, sched: sched, ctx: context.WithValue(ctx, hostKey{}, "localhost:4750")}
 }
 
 func newEnv(t testing.TB) *env {
@@ -102,7 +105,7 @@ func TestCreateQueueIsIdempotent(t *testing.T) {
 func TestCreateQueueRejectsDifferentAttributes(t *testing.T) {
 	e := newEnv(t)
 	e.create(t, "q", nil)
-	for _, attrs := range []map[string]string{{"VisibilityTimeout": "45"}, {"DelaySeconds": "9"}} {
+	for _, attrs := range []map[string]string{{"VisibilityTimeout": "45"}, {"DelaySeconds": "9"}, {"MessageRetentionPeriod": "100"}, {"ReceiveMessageWaitTimeSeconds": "5"}} {
 		_, err := e.s.CreateQueue(e.ctx, &gen.CreateQueueRequest{QueueName: "q", Attributes: attrs})
 		wantType(t, err, "QueueNameExists")
 	}
@@ -121,6 +124,9 @@ func TestCreateQueueValidation(t *testing.T) {
 		{"q", "InvalidParameterValue", map[string]string{"VisibilityTimeout": "43201"}},
 		{"q", "InvalidParameterValue", map[string]string{"DelaySeconds": "901"}},
 		{"q", "InvalidParameterValue", map[string]string{"DelaySeconds": "-1"}},
+		{"q", "InvalidParameterValue", map[string]string{"MessageRetentionPeriod": "59"}},
+		{"q", "InvalidParameterValue", map[string]string{"MessageRetentionPeriod": "1209601"}},
+		{"q", "InvalidParameterValue", map[string]string{"ReceiveMessageWaitTimeSeconds": "21"}},
 		{"q", "NotImplemented", map[string]string{"RedrivePolicy": "{}"}},
 	} {
 		_, err := e.s.CreateQueue(e.ctx, &gen.CreateQueueRequest{QueueName: tc.name, Attributes: tc.attrs})
@@ -543,7 +549,7 @@ func exec(t *testing.T, db *sql.DB, statements ...string) {
 
 func TestDatabaseFailuresReachTheCaller(t *testing.T) {
 	const dropMessages = "DROP TABLE messages"
-	const nullableMessages = `CREATE TABLE messages (seq INTEGER PRIMARY KEY, queue_id INT, id TEXT, body TEXT, md5 TEXT, visible_at INT, receipt TEXT, receive_count INT)`
+	const nullableMessages = `CREATE TABLE messages (seq INTEGER PRIMARY KEY, queue_id INT, id TEXT, body TEXT, md5 TEXT, visible_at INT, receipt TEXT, receive_count INT, expires_at INT)`
 	const failUpdates = `CREATE TRIGGER fail BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'injected'); END`
 	send := func(e *env, url string) error {
 		_, err := e.s.SendMessage(e.ctx, &gen.SendMessageRequest{QueueUrl: url, MessageBody: "x"})
@@ -575,10 +581,10 @@ func TestDatabaseFailuresReachTheCaller(t *testing.T) {
 		}},
 		{"receive select", func(t *testing.T, e *env) { exec(t, e.s.db, dropMessages) }, receive},
 		{"receive scan", func(t *testing.T, e *env) {
-			exec(t, e.s.db, dropMessages, nullableMessages, `INSERT INTO messages (queue_id, visible_at) VALUES (1, 0)`)
+			exec(t, e.s.db, dropMessages, nullableMessages, `INSERT INTO messages (queue_id, visible_at, expires_at) VALUES (1, 0, 9999999999999)`)
 		}, receive},
 		{"receive update", func(t *testing.T, e *env) {
-			exec(t, e.s.db, `INSERT INTO messages (queue_id, id, body, md5, visible_at) VALUES (1, 'i', 'b', 'm', 0)`, failUpdates)
+			exec(t, e.s.db, `INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at) VALUES (1, 'i', 'b', 'm', 0, 9999999999999)`, failUpdates)
 		}, receive},
 		{"lookup", func(t *testing.T, e *env) { exec(t, e.s.db, "PRAGMA foreign_keys = OFF", "DROP TABLE queues") }, send},
 		{"create", func(t *testing.T, e *env) { exec(t, e.s.db, "PRAGMA foreign_keys = OFF", "DROP TABLE queues") }, func(e *env, _ string) error {
@@ -599,6 +605,335 @@ func TestDatabaseFailuresReachTheCaller(t *testing.T) {
 				t.Fatal("expected the database failure to reach the caller")
 			}
 		})
+	}
+}
+
+func TestRetentionHidesExpiredMessagesExactlyOnTime(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", map[string]string{"MessageRetentionPeriod": "60"})
+	e.send(t, url, "x")
+	e.clock.Advance(time.Minute - time.Millisecond)
+	if got := e.receive(t, url, 1); len(got) != 1 {
+		t.Fatal("expired too early")
+	}
+	e.send(t, url, "y")
+	e.clock.Advance(time.Minute)
+	if got := e.receive(t, url, 10); len(got) != 0 {
+		t.Fatalf("received expired messages: %v", got)
+	}
+}
+
+func TestDefaultRetentionIsFourDays(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	e.send(t, url, "x")
+	e.clock.Advance(4*24*time.Hour - time.Millisecond)
+	if got := e.receive(t, url, 1); len(got) != 1 {
+		t.Fatal("expired too early")
+	}
+	e.send(t, url, "y")
+	e.clock.Advance(4 * 24 * time.Hour)
+	if got := e.receive(t, url, 10); len(got) != 0 {
+		t.Fatalf("received expired messages: %v", got)
+	}
+}
+
+func (e *env) messageRows(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := e.s.db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestSchedulerRemovesExpiredMessages(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", map[string]string{"MessageRetentionPeriod": "60"})
+	long := e.create(t, "long", map[string]string{"MessageRetentionPeriod": "3600"})
+	e.send(t, url, "x")
+	e.send(t, long, "kept")
+	e.clock.Advance(59 * time.Second)
+	if _, err := e.sched.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.messageRows(t); n != 2 {
+		t.Fatalf("rows = %d before anything expired", n)
+	}
+	e.clock.Advance(time.Second)
+	if n, err := e.sched.Tick(context.Background()); err != nil || n != 1 {
+		t.Fatalf("fired %d, %v", n, err)
+	}
+	if n := e.messageRows(t); n != 1 {
+		t.Fatalf("rows = %d, want only the long-lived message", n)
+	}
+}
+
+func TestExpiryTimerIsNotDuplicatedOrResetByARestart(t *testing.T) {
+	dir := t.TempDir()
+	first := start(t, dir)
+	var firstDue int64
+	if err := first.s.db.QueryRow(`SELECT due_at FROM timers`).Scan(&firstDue); err != nil {
+		t.Fatal(err)
+	}
+	second := start(t, dir)
+	second.clock.Advance(time.Hour)
+	third := New()
+	m := store.New(dir, store.Normal)
+	defer m.Close()
+	later := clock.NewFake(time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC))
+	if err := third.Start(context.Background(), kernel.Kernel{Store: m, Clock: later, Scheduler: scheduler.New(scheduler.DefaultOptions(later))}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	var due int64
+	if err := third.db.QueryRow(`SELECT COUNT(*), MAX(due_at) FROM timers`).Scan(&n, &due); err != nil || n != 1 || due != firstDue {
+		t.Fatalf("%d timers, due %d, want %d, %v", n, due, firstDue, err)
+	}
+}
+
+// TestUpgradeFromTheFirstSchema opens data written by the first release of this schema, and
+// checks that existing queues and messages keep working with today's defaults.
+func TestUpgradeFromTheFirstSchema(t *testing.T) {
+	dir := t.TempDir()
+	m := store.New(dir, store.Normal)
+	db, err := m.Open("sqs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(context.Background(), db, migrations[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO queues (account, region, name, visibility, delay) VALUES ('111', 'us-east-1', 'old', 45, 0);
+		INSERT INTO messages (queue_id, id, body, md5, visible_at) VALUES (1, 'i', 'kept', 'm', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	e := start(t, dir)
+	url := "http://localhost:4750/111/old"
+	got := e.receive(t, url, 1)
+	if len(got) != 1 || got[0].Body != "kept" {
+		t.Fatalf("after the upgrade: %v", got)
+	}
+	// The visibility set before the upgrade still applies.
+	e.clock.Advance(44 * time.Second)
+	if again := e.receive(t, url, 1); len(again) != 0 {
+		t.Fatal("reappeared too early")
+	}
+	// A message from before the upgrade has no retention limit to break on.
+	e.clock.Advance(365 * 24 * time.Hour)
+	if again := e.receive(t, url, 1); len(again) != 1 {
+		t.Fatal("an old message should still be available")
+	}
+	// Existing queues get the default retention for new messages.
+	e.send(t, url, "new")
+	var retention int32
+	if err := e.s.db.QueryRow(`SELECT retention FROM queues WHERE name = 'old'`).Scan(&retention); err != nil || retention != defaultRetention {
+		t.Fatalf("retention %d, %v", retention, err)
+	}
+}
+
+func TestStartReportsATimerFailure(t *testing.T) {
+	dir := t.TempDir()
+	first := start(t, dir)
+	exec(t, first.s.db, "DELETE FROM timers", "CREATE TRIGGER f BEFORE INSERT ON timers BEGIN SELECT RAISE(ABORT, 'injected'); END")
+	m := store.New(dir, store.Normal)
+	defer m.Close()
+	fake := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	err := New().Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake))})
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+func TestExpiryReportsDatabaseFailures(t *testing.T) {
+	e := newEnv(t)
+	exec(t, e.s.db, "DROP TABLE messages")
+	if err := e.s.expireMessages(context.Background(), scheduler.Timer{}); err == nil {
+		t.Fatal("expected an error")
+	}
+}
+
+type pollResult struct {
+	messages []gen.Message
+	err      error
+}
+
+// poll starts a long poll and waits until it's blocked on the clock.
+func (e *env) poll(t *testing.T, ctx context.Context, in *gen.ReceiveMessageRequest) <-chan pollResult {
+	t.Helper()
+	before := e.clock.Waiters()
+	done := make(chan pollResult, 1)
+	go func() {
+		out, err := e.s.ReceiveMessage(ctx, in)
+		if err != nil {
+			done <- pollResult{err: err}
+			return
+		}
+		done <- pollResult{messages: out.Messages}
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.clock.Waiters() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("the long poll never started waiting")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return done
+}
+
+func await(t *testing.T, done <-chan pollResult) pollResult {
+	t.Helper()
+	select {
+	case r := <-done:
+		return r
+	case <-time.After(5 * time.Second):
+		t.Fatal("the long poll never returned")
+		return pollResult{}
+	}
+}
+
+func stillWaiting(t *testing.T, done <-chan pollResult) {
+	t.Helper()
+	select {
+	case r := <-done:
+		t.Fatalf("returned early: %+v", r)
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+func TestLongPollReturnsAtOnceWhenAMessageIsReady(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	e.send(t, url, "x")
+	out, err := e.s.ReceiveMessage(e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	if err != nil || len(out.Messages) != 1 || e.clock.Waiters() != 0 {
+		t.Fatalf("%+v, %v, waiters %d", out, err, e.clock.Waiters())
+	}
+}
+
+func TestLongPollWakesWhenAMessageArrives(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	stillWaiting(t, done)
+	e.send(t, url, "hello")
+	r := await(t, done)
+	if r.err != nil || len(r.messages) != 1 || r.messages[0].Body != "hello" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLongPollIgnoresOtherQueues(t *testing.T) {
+	e := newEnv(t)
+	url, other := e.create(t, "q", nil), e.create(t, "other", nil)
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	e.send(t, other, "not for you")
+	stillWaiting(t, done)
+	e.send(t, url, "yours")
+	if r := await(t, done); len(r.messages) != 1 || r.messages[0].Body != "yours" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLongPollEndsExactlyAtItsTimeout(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	e.clock.Advance(20*time.Second - time.Millisecond)
+	stillWaiting(t, done)
+	e.clock.Advance(time.Millisecond)
+	if r := await(t, done); r.err != nil || len(r.messages) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLongPollReturnsWhenADelayedMessageBecomesVisible(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	if _, err := e.s.SendMessage(e.ctx, &gen.SendMessageRequest{QueueUrl: url, MessageBody: "later", DelaySeconds: ptr(int32(5))}); err != nil {
+		t.Fatal(err)
+	}
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	e.clock.Advance(5*time.Second - time.Millisecond)
+	stillWaiting(t, done)
+	e.clock.Advance(time.Millisecond)
+	if r := await(t, done); len(r.messages) != 1 || r.messages[0].Body != "later" {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLongPollIgnoresADelayBeyondItsTimeout(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	if _, err := e.s.SendMessage(e.ctx, &gen.SendMessageRequest{QueueUrl: url, MessageBody: "later", DelaySeconds: ptr(int32(60))}); err != nil {
+		t.Fatal(err)
+	}
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(1))})
+	e.clock.Advance(time.Second)
+	if r := await(t, done); r.err != nil || len(r.messages) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestQueueDefaultWaitAppliesAndCanBeOverridden(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", map[string]string{"ReceiveMessageWaitTimeSeconds": "10"})
+	out, err := e.s.ReceiveMessage(e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(0))})
+	if err != nil || len(out.Messages) != 0 {
+		t.Fatalf("%+v, %v", out, err)
+	}
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url})
+	e.clock.Advance(10*time.Second - time.Millisecond)
+	stillWaiting(t, done)
+	e.clock.Advance(time.Millisecond)
+	if r := await(t, done); r.err != nil {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestWaitTimeValidation(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	for _, bad := range []int32{-1, 21} {
+		_, err := e.s.ReceiveMessage(e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(bad)})
+		wantType(t, err, "InvalidParameterValue")
+	}
+}
+
+func TestLongPollEndsWhenTheClientLeaves(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := e.poll(t, ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	cancel()
+	if r := await(t, done); r.err != nil || len(r.messages) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestLongPollEndsAtShutdown(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	draining := make(chan struct{})
+	e.s.draining = draining
+	done := e.poll(t, e.ctx, &gen.ReceiveMessageRequest{QueueUrl: url, WaitTimeSeconds: ptr(int32(20))})
+	close(draining)
+	if r := await(t, done); r.err != nil || len(r.messages) != 0 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestSendWithNoWaitersDoesNotBlock(t *testing.T) {
+	e := newEnv(t)
+	url := e.create(t, "q", nil)
+	e.send(t, url, "a")
+	e.send(t, url, "b")
+	if got := e.receive(t, url, 10); len(got) != 2 {
+		t.Fatalf("%v", got)
 	}
 }
 
@@ -632,6 +967,10 @@ func TestLimitsAreInclusive(t *testing.T) {
 		{"VisibilityTimeout": "43200"},
 		{"DelaySeconds": "0"},
 		{"DelaySeconds": "900"},
+		{"MessageRetentionPeriod": "60"},
+		{"MessageRetentionPeriod": "1209600"},
+		{"ReceiveMessageWaitTimeSeconds": "0"},
+		{"ReceiveMessageWaitTimeSeconds": "20"},
 	} {
 		if _, err := e.s.CreateQueue(e.ctx, &gen.CreateQueueRequest{QueueName: "limit" + strconv.Itoa(i), Attributes: attrs}); err != nil {
 			t.Errorf("%v was rejected: %v", attrs, err)
