@@ -23,6 +23,10 @@ jobs:
   # Tests, mutation testing and fuzzing run as one job per group, in parallel: "core" for the
   # shared code, "e2e" for the end-to-end tests, and one group per service. A new service
   # folder gets its own jobs without editing this file. See scripts/group.sh.
+  #
+  # Mutation testing and fuzzing are the slow part, so a pull request, a merge queue entry or
+  # a push to main runs them only for the groups its changed files belong to. The nightly run,
+  # manual runs and releases run them for every group.
   plan:
     name: Plan the parallel jobs
     runs-on: ubuntu-latest
@@ -34,9 +38,22 @@ jobs:
     steps:
       - name: Get the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # The history to compare a change with.
+      - name: List the changed files
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          # If the comparison fails, CHANGED stays unset and every group runs.
+          if changed=$(git diff --name-only "$BASE" HEAD); then
+            echo "$changed"
+            { echo "CHANGED<<END_OF_LIST"; echo "$changed"; echo "END_OF_LIST"; } >> "$GITHUB_ENV"
+          fi
       - name: List each group's work
         id: plan
         run: |
+          echo "Changed groups: $(./scripts/group.sh changed | paste -sd' ' -)"
           plan=$(./scripts/group.sh plan)
           echo "$plan"
           for kind in tests mutation fuzz; do
@@ -114,6 +131,7 @@ jobs:
   mutation:
     name: Test strength (${{ matrix.group }}, part ${{ matrix.shard }})
     needs: plan
+    if: needs.plan.outputs.mutation != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -133,6 +151,7 @@ jobs:
   fuzz:
     name: Random input (${{ matrix.group }})
     needs: plan
+    if: needs.plan.outputs.fuzz != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -188,13 +207,13 @@ jobs:
     needs: [plan, checks, tests, coverage, mutation, fuzz, perf, docker]
     runs-on: ubuntu-latest
     steps:
-      - name: Every job succeeded
+      - name: Every job succeeded, or was skipped because the change didn't need it
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "Results: $RESULTS"
           for result in $RESULTS; do
-            [ "$result" = "success" ] || exit 1
+            [ "$result" = "success" ] || [ "$result" = "skipped" ] || exit 1
           done
 
   report-nightly-failure:

@@ -192,7 +192,7 @@ The pipeline runs in [ci.yml](../.github/workflows/ci.yml) and [release.yml](../
 
 - **Passing CI can't be enforced yet.** GitHub requires a paid plan or a public repository for branch protection, so CI reports failures but can't block a merge. Until that changes, don't merge a pull request unless the `All checks passed` check is green. When it becomes possible, require that one check.
 - **No merge queue,** which needs a GitHub organization.
-- **Mutation testing covers whole packages,** rather than only changed lines, on every run. That's still fast enough.
+- **Mutation testing and fuzzing run per group, not per changed line.** A pull request runs them only for the groups its files belong to, such as `dynamodb` for a DynamoDB change, `core` for shared code, or every group for a dependency change. Docs and dashboard changes run neither. The nightly run covers every group. Run `make mutation GROUP=<group>` locally before opening a pull request. Unit tests and the coverage gate still run for every group on every change, because the 100% gate needs all of them.
 - **Performance checks catch large regressions only.** Shared CI machines vary too much to detect a 10% change reliably, so the floors in `test/perf` are set well below measured results. Memory isn't checked yet.
 - **Some feature gates aren't active yet.** Dashboard screens and Lambda runtimes have no gate, because neither exists in the backend yet. The kernel gate requires a mutation entry for each package, on top of `testcloud`. Checking that a test calls an operation looks only at direct calls, and can't judge how good the test is. That's still a job for review.
 - **Linux x86_64 only.** arm64 and macOS tests aren't running yet, although the image does build for arm64.
