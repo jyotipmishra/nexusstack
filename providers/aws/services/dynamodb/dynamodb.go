@@ -150,6 +150,10 @@ CREATE TABLE item_history (
 );
 CREATE INDEX item_history_by_key ON item_history (table_id, hk, rk, seq);
 CREATE INDEX item_history_by_time ON item_history (table_id, at);
+`, `
+ALTER TABLE tables ADD COLUMN policy TEXT NOT NULL DEFAULT '';
+ALTER TABLE tables ADD COLUMN policy_revision TEXT NOT NULL DEFAULT '';
+ALTER TABLE tables ADD COLUMN insights TEXT NOT NULL DEFAULT '{}';
 `}
 
 //go:embed conformance.json
@@ -262,10 +266,12 @@ type table struct {
 	indexes            []index
 	ttl                string // The TTL attribute, or empty if TTL is off.
 	tags               map[string]string
-	streamID           int64  // The enabled stream, or 0.
-	streamView         string // Its view type.
-	pitrDays           int64  // The point-in-time recovery period, or 0 if it's off.
-	pitrSince          int64  // When point-in-time recovery was turned on, in milliseconds.
+	streamID           int64             // The enabled stream, or 0.
+	streamView         string            // Its view type.
+	pitrDays           int64             // The point-in-time recovery period, or 0 if it's off.
+	pitrSince          int64             // When point-in-time recovery was turned on, in milliseconds.
+	policy, revision   string            // The resource policy and its revision, or empty.
+	insights           map[string]string // Contributor Insights modes, by index name ("" for the table).
 }
 
 func (t table) arn() string {
@@ -283,17 +289,18 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since, policy, policy_revision, insights`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTable(row scanner) (table, error) {
 	var t table
-	var indexes, tags string
+	var indexes, tags, insights string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince, &t.policy, &t.revision, &insights)
 	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
 	_ = json.Unmarshal([]byte(tags), &t.tags)
+	_ = json.Unmarshal([]byte(insights), &t.insights)
 	return t, err
 }
 
@@ -340,8 +347,6 @@ func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	switch {
 	case len(in.VectorIndexes) > 0:
 		return awserr.Unsupported("Vector indexes")
-	case in.ResourcePolicy != "":
-		return awserr.Unsupported("Resource policies")
 	case in.GlobalTableSourceArn != "" || in.GlobalTableSettingsReplicationMode != "":
 		return awserr.Unsupported("Global tables")
 	}
@@ -380,6 +385,11 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 	if err := checkDefinitionsUsed(types, t); err != nil {
 		return nil, err
 	}
+	if in.ResourcePolicy != "" {
+		if err := checkPolicy(in.ResourcePolicy); err != nil {
+			return nil, err
+		}
+	}
 	if t.tags, err = addTags(nil, in.Tags); err != nil {
 		return nil, err
 	}
@@ -391,6 +401,9 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 		inserted, err := insertTable(ctx, tx, &t)
 		if err == nil && !inserted {
 			return gen.NewResourceInUseExceptionError("Table already exists: " + in.TableName)
+		}
+		if err == nil && in.ResourcePolicy != "" {
+			_, err = s.storePolicy(ctx, tx, t, in.ResourcePolicy)
 		}
 		if err != nil || !streamOn {
 			return err

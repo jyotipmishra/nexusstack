@@ -53,6 +53,14 @@ func TestParseTrustPolicy(t *testing.T) {
 	}
 }
 
+func TestParseResourceBasedPolicy(t *testing.T) {
+	doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::111:role/app"},"Action":"dynamodb:GetItem","Resource":"arn:aws:dynamodb:us-east-1:111:table/orders"}]}`
+	d, err := Parse(doc, ResourceBased, 20480)
+	if err != nil || len(d.Statement) != 1 || d.Statement[0].Resource[0] != "arn:aws:dynamodb:us-east-1:111:table/orders" {
+		t.Fatalf("got %+v, %v", d, err)
+	}
+}
+
 func TestOlderVersionAndNotElements(t *testing.T) {
 	if _, err := Parse(`{"Version":"2008-10-17","Statement":[{"Effect":"Deny","NotAction":"iam:*","NotResource":"*"}]}`, Identity, MaxManaged); err != nil {
 		t.Fatal(err)
@@ -78,43 +86,45 @@ func TestRejectsMalformedDocuments(t *testing.T) {
 		kind Kind
 		want string
 	}{
-		"empty":                  {"  \n", Identity, "empty"},
-		"not json":               {"{", Identity, "single JSON object"},
-		"two objects":            {"{} {}", Identity, "single JSON object"},
-		"array":                  {"[]", Identity, "single JSON object"},
-		"no statements":          {`{"Version":"2012-10-17"}`, Identity, "at least one statement"},
-		"empty statement list":   {`{"Statement":[]}`, Identity, "at least one statement"},
-		"bad version":            {`{"Version":"2020-01-01","Statement":{` + ok + `}}`, Identity, "Version must be"},
-		"version wrong type":     {`{"Version":1,"Statement":{` + ok + `}}`, Identity, "Version has the wrong type"},
-		"id wrong type":          {`{"Id":1,"Statement":{` + ok + `}}`, Identity, "Id has the wrong type"},
-		"unknown top level":      {`{"Extra":1,"Statement":{` + ok + `}}`, Identity, `unknown element "Extra"`},
-		"statement wrong type":   {`{"Statement":"x"}`, Identity, "Statement has the wrong type"},
-		"statement not object":   {`{"Statement":["x"]}`, Identity, "must be an object"},
-		"bad effect":             {`{"Statement":{"Effect":"Maybe","Action":"*","Resource":"*"}}`, Identity, "Effect must be"},
-		"effect wrong type":      {`{"Statement":{"Effect":1,"Action":"*","Resource":"*"}}`, Identity, "Effect has the wrong type"},
-		"sid wrong type":         {`{"Statement":{"Sid":1,` + ok + `}}`, Identity, "Sid has the wrong type"},
-		"no action":              {`{"Statement":{"Effect":"Allow","Resource":"*"}}`, Identity, "exactly one of Action"},
-		"both actions":           {`{"Statement":{"Effect":"Allow","Action":"*","NotAction":"*","Resource":"*"}}`, Identity, "exactly one of Action"},
-		"bad action":             {`{"Statement":{"Effect":"Allow","Action":"GetObject","Resource":"*"}}`, Identity, "isn't a valid action"},
-		"empty action list":      {`{"Statement":{"Effect":"Allow","Action":[],"Resource":"*"}}`, Identity, "must not be empty"},
-		"action wrong type":      {`{"Statement":{"Effect":"Allow","Action":1,"Resource":"*"}}`, Identity, "Action has the wrong type"},
-		"no resource":            {`{"Statement":{"Effect":"Allow","Action":"*"}}`, Identity, "needs a Resource"},
-		"both resources":         {`{"Statement":{"Effect":"Allow","Action":"*","Resource":"*","NotResource":"*"}}`, Identity, "both Resource and NotResource"},
-		"principal in identity":  {`{"Statement":{` + ok + `,"Principal":"*"}}`, Identity, "can't name a Principal"},
-		"unknown element":        {`{"Statement":{` + ok + `,"Extra":1}}`, Identity, `unknown element "Extra"`},
-		"trust needs principal":  {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole"}}`, Trust, "needs a Principal"},
-		"both principals":        {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":"*","NotPrincipal":"*"}}`, Trust, "both Principal and NotPrincipal"},
-		"principal not star":     {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":"everyone"}}`, Trust, `must be "*"`},
-		"unknown principal type": {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"Robot":"x"}}}`, Trust, "unknown principal type"},
-		"principal wrong type":   {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":1}}`, Trust, "Principal has the wrong type"},
-		"principal value type":   {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"AWS":1}}}`, Trust, "Principal has the wrong type"},
-		"not principal type":     {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","NotPrincipal":1}}`, Trust, "NotPrincipal has the wrong type"},
-		"condition wrong type":   {`{"Statement":{` + ok + `,"Condition":"x"}}`, Identity, "Condition has the wrong type"},
-		"condition value type":   {`{"Statement":{` + ok + `,"Condition":{"Null":{"k":{"a":1}}}}}`, Identity, "condition value must be"},
-		"condition list item":    {`{"Statement":{` + ok + `,"Condition":{"Null":{"k":[null]}}}}`, Identity, "condition value must be"},
-		"not resource type":      {`{"Statement":{"Effect":"Allow","Action":"*","NotResource":1}}`, Identity, "NotResource has the wrong type"},
-		"not action type":        {`{"Statement":{"Effect":"Allow","NotAction":1,"Resource":"*"}}`, Identity, "NotAction has the wrong type"},
-		"resource type":          {`{"Statement":{"Effect":"Allow","Action":"*","Resource":1}}`, Identity, "Resource has the wrong type"},
+		"empty":                          {"  \n", Identity, "empty"},
+		"not json":                       {"{", Identity, "single JSON object"},
+		"two objects":                    {"{} {}", Identity, "single JSON object"},
+		"array":                          {"[]", Identity, "single JSON object"},
+		"no statements":                  {`{"Version":"2012-10-17"}`, Identity, "at least one statement"},
+		"empty statement list":           {`{"Statement":[]}`, Identity, "at least one statement"},
+		"bad version":                    {`{"Version":"2020-01-01","Statement":{` + ok + `}}`, Identity, "Version must be"},
+		"version wrong type":             {`{"Version":1,"Statement":{` + ok + `}}`, Identity, "Version has the wrong type"},
+		"id wrong type":                  {`{"Id":1,"Statement":{` + ok + `}}`, Identity, "Id has the wrong type"},
+		"unknown top level":              {`{"Extra":1,"Statement":{` + ok + `}}`, Identity, `unknown element "Extra"`},
+		"statement wrong type":           {`{"Statement":"x"}`, Identity, "Statement has the wrong type"},
+		"statement not object":           {`{"Statement":["x"]}`, Identity, "must be an object"},
+		"bad effect":                     {`{"Statement":{"Effect":"Maybe","Action":"*","Resource":"*"}}`, Identity, "Effect must be"},
+		"effect wrong type":              {`{"Statement":{"Effect":1,"Action":"*","Resource":"*"}}`, Identity, "Effect has the wrong type"},
+		"sid wrong type":                 {`{"Statement":{"Sid":1,` + ok + `}}`, Identity, "Sid has the wrong type"},
+		"no action":                      {`{"Statement":{"Effect":"Allow","Resource":"*"}}`, Identity, "exactly one of Action"},
+		"both actions":                   {`{"Statement":{"Effect":"Allow","Action":"*","NotAction":"*","Resource":"*"}}`, Identity, "exactly one of Action"},
+		"bad action":                     {`{"Statement":{"Effect":"Allow","Action":"GetObject","Resource":"*"}}`, Identity, "isn't a valid action"},
+		"empty action list":              {`{"Statement":{"Effect":"Allow","Action":[],"Resource":"*"}}`, Identity, "must not be empty"},
+		"action wrong type":              {`{"Statement":{"Effect":"Allow","Action":1,"Resource":"*"}}`, Identity, "Action has the wrong type"},
+		"no resource":                    {`{"Statement":{"Effect":"Allow","Action":"*"}}`, Identity, "needs a Resource"},
+		"both resources":                 {`{"Statement":{"Effect":"Allow","Action":"*","Resource":"*","NotResource":"*"}}`, Identity, "both Resource and NotResource"},
+		"principal in identity":          {`{"Statement":{` + ok + `,"Principal":"*"}}`, Identity, "can't name a Principal"},
+		"unknown element":                {`{"Statement":{` + ok + `,"Extra":1}}`, Identity, `unknown element "Extra"`},
+		"resource-based needs principal": {`{"Statement":{"Effect":"Allow","Action":"dynamodb:GetItem","Resource":"*"}}`, ResourceBased, "resource-based policy statement needs a Principal"},
+		"resource-based needs resource":  {`{"Statement":{"Effect":"Allow","Principal":"*","Action":"dynamodb:GetItem"}}`, ResourceBased, "needs a Resource or NotResource"},
+		"trust needs principal":          {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole"}}`, Trust, "needs a Principal"},
+		"both principals":                {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":"*","NotPrincipal":"*"}}`, Trust, "both Principal and NotPrincipal"},
+		"principal not star":             {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":"everyone"}}`, Trust, `must be "*"`},
+		"unknown principal type":         {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"Robot":"x"}}}`, Trust, "unknown principal type"},
+		"principal wrong type":           {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":1}}`, Trust, "Principal has the wrong type"},
+		"principal value type":           {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","Principal":{"AWS":1}}}`, Trust, "Principal has the wrong type"},
+		"not principal type":             {`{"Statement":{"Effect":"Allow","Action":"sts:AssumeRole","NotPrincipal":1}}`, Trust, "NotPrincipal has the wrong type"},
+		"condition wrong type":           {`{"Statement":{` + ok + `,"Condition":"x"}}`, Identity, "Condition has the wrong type"},
+		"condition value type":           {`{"Statement":{` + ok + `,"Condition":{"Null":{"k":{"a":1}}}}}`, Identity, "condition value must be"},
+		"condition list item":            {`{"Statement":{` + ok + `,"Condition":{"Null":{"k":[null]}}}}`, Identity, "condition value must be"},
+		"not resource type":              {`{"Statement":{"Effect":"Allow","Action":"*","NotResource":1}}`, Identity, "NotResource has the wrong type"},
+		"not action type":                {`{"Statement":{"Effect":"Allow","NotAction":1,"Resource":"*"}}`, Identity, "NotAction has the wrong type"},
+		"resource type":                  {`{"Statement":{"Effect":"Allow","Action":"*","Resource":1}}`, Identity, "Resource has the wrong type"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse(tc.doc, tc.kind, MaxInline)

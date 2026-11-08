@@ -42,7 +42,7 @@
     },
     "CreateTable": {
       "level": "partial",
-      "gaps": "Tables, indexes and streams are active at once. Resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Tables, indexes and streams are active at once. Global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBTables"
       ],
@@ -68,6 +68,16 @@
       ],
       "errorTests": [
         "TestDeleteItemValidation"
+      ]
+    },
+    "DeleteResourcePolicy": {
+      "level": "partial",
+      "gaps": "Policies are validated and kept but not evaluated, because access isn't checked locally yet. Only tables can have one, not streams.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestResourcePolicies"
       ]
     },
     "DeleteTable": {
@@ -100,6 +110,16 @@
         "TestContinuousBackups"
       ]
     },
+    "DescribeContributorInsights": {
+      "level": "partial",
+      "gaps": "The setting is kept and reported, and takes effect at once, but there are no metrics to analyze locally.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestContributorInsights"
+      ]
+    },
     "DescribeEndpoints": {
       "level": "partial",
       "gaps": "Returns the address the client used, so endpoint discovery stays on this instance.",
@@ -128,6 +148,16 @@
       ],
       "errorTests": [
         "TestCreateAndDescribeTable"
+      ]
+    },
+    "DescribeTableReplicaAutoScaling": {
+      "level": "partial",
+      "gaps": "Tables have no replicas yet, so there's nothing to scale; settings are accepted but have no effect.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestReplicaAutoScaling"
       ]
     },
     "DescribeTimeToLive": {
@@ -170,6 +200,16 @@
         "TestGetItemValidation"
       ]
     },
+    "GetResourcePolicy": {
+      "level": "partial",
+      "gaps": "Policies are validated and kept but not evaluated, because access isn't checked locally yet. Only tables can have one, not streams.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestResourcePolicies"
+      ]
+    },
     "ListBackups": {
       "level": "partial",
       "gaps": "Only backups made on request exist, so the SYSTEM and AWS_BACKUP types list nothing.",
@@ -178,6 +218,16 @@
       ],
       "errorTests": [
         "TestListBackups"
+      ]
+    },
+    "ListContributorInsights": {
+      "level": "partial",
+      "gaps": "The setting is kept and reported, and takes effect at once, but there are no metrics to analyze locally.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestContributorInsights"
       ]
     },
     "ListTables": {
@@ -208,6 +258,16 @@
       ],
       "errorTests": [
         "TestPutItemValidation"
+      ]
+    },
+    "PutResourcePolicy": {
+      "level": "partial",
+      "gaps": "Policies are validated and kept but not evaluated, because access isn't checked locally yet. Only tables can have one, not streams.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestResourcePolicies"
       ]
     },
     "Query": {
@@ -300,6 +360,16 @@
         "TestContinuousBackups"
       ]
     },
+    "UpdateContributorInsights": {
+      "level": "partial",
+      "gaps": "The setting is kept and reported, and takes effect at once, but there are no metrics to analyze locally.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestContributorInsights"
+      ]
+    },
     "UpdateItem": {
       "level": "partial",
       "gaps": "Reserved words in expressions aren't rejected.",
@@ -318,6 +388,16 @@
       ],
       "errorTests": [
         "TestUpdateTableValidation"
+      ]
+    },
+    "UpdateTableReplicaAutoScaling": {
+      "level": "partial",
+      "gaps": "Tables have no replicas yet, so there's nothing to scale; settings are accepted but have no effect.",
+      "sdkTests": [
+        "TestSDKDynamoDBAdministration"
+      ],
+      "errorTests": [
+        "TestReplicaAutoScaling"
       ]
     },
     "UpdateTimeToLive": {

@@ -529,3 +529,46 @@ func TestSDKDynamoDBBackupsAndRecovery(t *testing.T) {
 		t.Fatalf("after delete: %v", err)
 	}
 }
+
+func TestSDKDynamoDBAdministration(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	arn := aws.String("arn:aws:dynamodb:us-east-1:000000000000:table/orders")
+	policy := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::000000000000:root"},"Action":"dynamodb:GetItem","Resource":"arn:aws:dynamodb:us-east-1:000000000000:table/orders"}]}`
+	put, err := c.PutResourcePolicy(ctx, &dynamodb.PutResourcePolicyInput{ResourceArn: arn, Policy: aws.String(policy)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetResourcePolicy(ctx, &dynamodb.GetResourcePolicyInput{ResourceArn: arn})
+	if err != nil || *got.Policy != policy || *got.RevisionId != *put.RevisionId {
+		t.Fatalf("GetResourcePolicy = %+v, %v", got, err)
+	}
+	if _, err := c.DeleteResourcePolicy(ctx, &dynamodb.DeleteResourcePolicyInput{ResourceArn: arn}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetResourcePolicy(ctx, &dynamodb.GetResourcePolicyInput{ResourceArn: arn})
+	var none *ddbtypes.PolicyNotFoundException
+	if !errors.As(err, &none) {
+		t.Fatalf("after delete: %v", err)
+	}
+
+	if _, err := c.UpdateContributorInsights(ctx, &dynamodb.UpdateContributorInsightsInput{TableName: aws.String("orders"), ContributorInsightsAction: ddbtypes.ContributorInsightsActionEnable}); err != nil {
+		t.Fatal(err)
+	}
+	insights, err := c.DescribeContributorInsights(ctx, &dynamodb.DescribeContributorInsightsInput{TableName: aws.String("orders")})
+	if err != nil || insights.ContributorInsightsStatus != ddbtypes.ContributorInsightsStatusEnabled {
+		t.Fatalf("DescribeContributorInsights = %+v, %v", insights, err)
+	}
+	list, err := c.ListContributorInsights(ctx, &dynamodb.ListContributorInsightsInput{})
+	if err != nil || len(list.ContributorInsightsSummaries) != 1 {
+		t.Fatalf("ListContributorInsights = %+v, %v", list, err)
+	}
+	scaling, err := c.DescribeTableReplicaAutoScaling(ctx, &dynamodb.DescribeTableReplicaAutoScalingInput{TableName: aws.String("orders")})
+	if err != nil || *scaling.TableAutoScalingDescription.TableName != "orders" {
+		t.Fatalf("DescribeTableReplicaAutoScaling = %+v, %v", scaling, err)
+	}
+	if _, err := c.UpdateTableReplicaAutoScaling(ctx, &dynamodb.UpdateTableReplicaAutoScalingInput{TableName: aws.String("orders")}); err != nil {
+		t.Fatal(err)
+	}
+}

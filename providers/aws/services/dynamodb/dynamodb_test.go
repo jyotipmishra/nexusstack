@@ -167,7 +167,7 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, validationError, "StreamViewType must be set"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"aws:k","Value":"v"}]}`, validationError, "reserved prefix aws:"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, notImplemented, "Resource policies"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, validationError, "Invalid policy document"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSourceArn":"arn"}`, notImplemented, "Global tables"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSettingsReplicationMode":"x"}`, notImplemented, "Global tables"},
 	} {

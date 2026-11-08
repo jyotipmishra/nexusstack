@@ -22,6 +22,9 @@ const (
 	Identity Kind = iota
 	// Trust policies say who may assume a role. They name principals.
 	Trust
+	// ResourceBased policies attach to a resource, such as a DynamoDB table. They name both
+	// principals and resources.
+	ResourceBased
 )
 
 // Size limits AWS applies, counted without whitespace.
@@ -278,6 +281,13 @@ func check(s Statement, kind Kind) error {
 	case Trust:
 		if !hasPrincipal {
 			return malformed("a trust policy statement needs a Principal")
+		}
+	case ResourceBased:
+		if !hasPrincipal {
+			return malformed("a resource-based policy statement needs a Principal")
+		}
+		if !hasResource {
+			return malformed("a statement needs a Resource or NotResource")
 		}
 	default:
 		if hasPrincipal {
