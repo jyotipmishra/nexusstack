@@ -56,6 +56,9 @@ func (s *Service) expireItems(ctx context.Context, _ scheduler.Timer) error {
 			return err
 		}
 		if n < expireBatch {
+			if err := s.pruneHistory(ctx, now); err != nil {
+				return err
+			}
 			return s.pruneStreams(ctx, now)
 		}
 	}
@@ -96,6 +99,9 @@ func (s *Service) expireBatch(ctx context.Context, at time.Time) (int, error) {
 				return err
 			}
 			if err := remove(ctx, tx, t, e.key); err != nil {
+				return err
+			}
+			if err := recordHistory(ctx, tx, t, e.key, nil, at); err != nil {
 				return err
 			}
 			if err := recordChange(ctx, tx, t, old, nil, at, true); err != nil {

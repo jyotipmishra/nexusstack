@@ -78,20 +78,6 @@ func (t table) itemKeyOf(where expr.Cond) (map[string]gen.AttributeValue, error)
 	return key, nil
 }
 
-func and(conds ...expr.Cond) expr.Cond {
-	var out expr.Cond
-	for _, c := range conds {
-		switch {
-		case c == nil:
-		case out == nil:
-			out = c
-		default:
-			out = &expr.And{Left: out, Right: c}
-		}
-	}
-	return out
-}
-
 func exists(name string) expr.Cond {
 	return &expr.Func{Name: "attribute_exists", Path: attr.Path{{Name: name}}}
 }
@@ -119,7 +105,8 @@ func (s *Service) writeFor(ctx context.Context, st *partiql.Statement, onFailure
 	if a.keyAttrs, a.key, err = t.parseKey(key); err != nil {
 		return nil, err
 	}
-	a.cond = and(exists(t.hash.name), st.Where)
+	// The parser requires a WHERE for UPDATE and DELETE, so there's always one to add to.
+	a.cond = &expr.And{Left: exists(t.hash.name), Right: st.Where}
 	a.kind = actionDelete
 	if st.Kind == "UPDATE" {
 		a.kind = actionUpdate

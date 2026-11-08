@@ -118,6 +118,38 @@ CREATE TABLE stream_records (
 );
 CREATE INDEX stream_records_by_stream ON stream_records (stream_id, seq);
 CREATE INDEX stream_records_by_age ON stream_records (created_at);
+`, `
+CREATE TABLE backups (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	region TEXT NOT NULL,
+	arn TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	table_name TEXT NOT NULL,
+	table_uuid TEXT NOT NULL,
+	settings TEXT NOT NULL,
+	item_count INTEGER NOT NULL,
+	size INTEGER NOT NULL,
+	created_at INTEGER NOT NULL
+);
+CREATE INDEX backups_by_account ON backups (account, region, created_at);
+CREATE TABLE backup_items (
+	backup_id INTEGER NOT NULL REFERENCES backups (id) ON DELETE CASCADE,
+	item TEXT NOT NULL
+);
+CREATE INDEX backup_items_by_backup ON backup_items (backup_id);
+ALTER TABLE tables ADD COLUMN pitr_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tables ADD COLUMN pitr_since INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE item_history (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	table_id INTEGER NOT NULL,
+	hk BLOB NOT NULL,
+	rk BLOB NOT NULL,
+	at INTEGER NOT NULL,
+	item TEXT
+);
+CREATE INDEX item_history_by_key ON item_history (table_id, hk, rk, seq);
+CREATE INDEX item_history_by_time ON item_history (table_id, at);
 `}
 
 //go:embed conformance.json
@@ -232,6 +264,8 @@ type table struct {
 	tags               map[string]string
 	streamID           int64  // The enabled stream, or 0.
 	streamView         string // Its view type.
+	pitrDays           int64  // The point-in-time recovery period, or 0 if it's off.
+	pitrSince          int64  // When point-in-time recovery was turned on, in milliseconds.
 }
 
 func (t table) arn() string {
@@ -249,7 +283,7 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -257,7 +291,7 @@ func scanTable(row scanner) (table, error) {
 	var t table
 	var indexes, tags string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince)
 	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
 	_ = json.Unmarshal([]byte(tags), &t.tags)
 	return t, err
@@ -354,11 +388,8 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 		return nil, err
 	}
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `
-			INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING RETURNING id`,
-			account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags)).Scan(&t.rowID)
-		if errors.Is(err, sql.ErrNoRows) {
+		inserted, err := insertTable(ctx, tx, &t)
+		if err == nil && !inserted {
 			return gen.NewResourceInUseExceptionError("Table already exists: " + in.TableName)
 		}
 		if err != nil || !streamOn {
@@ -374,6 +405,20 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 		st.streamLabel = streamLabel(t.created)
 	}
 	return &gen.CreateTableOutput{TableDescription: describe(t, st)}, nil
+}
+
+// insertTable stores a new table's settings and sets its row ID. It reports false, changing
+// nothing, if the caller already has a table with that name.
+func insertTable(ctx context.Context, tx *sql.Tx, t *table) (bool, error) {
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING RETURNING id`,
+		t.account, t.region, t.name, t.id, t.hash.name, t.hash.kind, t.rng.name, t.rng.kind, t.billing, t.readUnits, t.writeUnits,
+		t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags)).Scan(&t.rowID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // uuid returns a random version 4 UUID, the form of a table ID.
@@ -498,6 +543,9 @@ func (s *Service) DeleteTable(ctx context.Context, in *gen.DeleteTableInput) (*g
 			if err := disableStream(ctx, tx, &t, s.clock.Now().UnixMilli()); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM item_history WHERE table_id = ?`, t.rowID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tables WHERE id = ?`, t.rowID); err != nil {
 			return err

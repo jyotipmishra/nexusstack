@@ -193,6 +193,9 @@ func (a *writeAction) write(ctx context.Context, x execer, old attr.Item, now ti
 	if err != nil || a.kind == actionCheck {
 		return item, err
 	}
+	if err := recordHistory(ctx, x, a.t, a.key, item, now); err != nil {
+		return nil, err
+	}
 	return item, recordChange(ctx, x, a.t, old, item, now, false)
 }
 

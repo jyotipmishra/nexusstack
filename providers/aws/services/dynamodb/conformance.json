@@ -30,6 +30,16 @@
         "TestBatchWriteItemValidation"
       ]
     },
+    "CreateBackup": {
+      "level": "partial",
+      "gaps": "Backups are available at once, are kept in this instance's data directory, and never expire.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestBackups"
+      ]
+    },
     "CreateTable": {
       "level": "partial",
       "gaps": "Tables, indexes and streams are active at once. Resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
@@ -38,6 +48,16 @@
       ],
       "errorTests": [
         "TestCreateTableValidation"
+      ]
+    },
+    "DeleteBackup": {
+      "level": "partial",
+      "gaps": "Deletes at once.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestBackups"
       ]
     },
     "DeleteItem": {
@@ -58,6 +78,26 @@
       ],
       "errorTests": [
         "TestDeleteTable"
+      ]
+    },
+    "DescribeBackup": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestBackups"
+      ]
+    },
+    "DescribeContinuousBackups": {
+      "level": "partial",
+      "gaps": "The latest restorable time is the current time, where AWS lags by about five minutes.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestContinuousBackups"
       ]
     },
     "DescribeEndpoints": {
@@ -130,6 +170,16 @@
         "TestGetItemValidation"
       ]
     },
+    "ListBackups": {
+      "level": "partial",
+      "gaps": "Only backups made on request exist, so the SYSTEM and AWS_BACKUP types list nothing.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestListBackups"
+      ]
+    },
     "ListTables": {
       "level": "partial",
       "gaps": "Not yet compared with real AWS.",
@@ -168,6 +218,26 @@
       ],
       "errorTests": [
         "TestQueryValidation"
+      ]
+    },
+    "RestoreTableFromBackup": {
+      "level": "partial",
+      "gaps": "The new table is active at once. As on AWS, TTL, streams, tags and deletion protection aren't carried over. Encryption and on-demand throughput overrides are accepted but have no effect.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestRestoreTableFromBackup"
+      ]
+    },
+    "RestoreTableToPointInTime": {
+      "level": "partial",
+      "gaps": "Deleted tables can't be restored, and the source must be in the caller's account and region. The new table is active at once and, as on AWS, doesn't get the source's TTL, streams, tags or deletion protection.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestRestoreTableToPointInTime"
       ]
     },
     "Scan": {
@@ -218,6 +288,16 @@
       ],
       "errorTests": [
         "TestTags"
+      ]
+    },
+    "UpdateContinuousBackups": {
+      "level": "partial",
+      "gaps": "Takes effect at once.",
+      "sdkTests": [
+        "TestSDKDynamoDBBackupsAndRecovery"
+      ],
+      "errorTests": [
+        "TestContinuousBackups"
       ]
     },
     "UpdateItem": {

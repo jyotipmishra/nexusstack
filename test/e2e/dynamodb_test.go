@@ -472,3 +472,60 @@ func TestSDKDynamoDBPartiQL(t *testing.T) {
 		t.Fatalf("ExecuteTransaction = %v", err)
 	}
 }
+
+func TestSDKDynamoDBBackupsAndRecovery(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	put := func(customer, order, status string) {
+		t.Helper()
+		if _, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: map[string]ddbtypes.AttributeValue{"customer": s(customer), "order": n(order), "status": s(status)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("c1", "1", "open")
+	backup, err := c.CreateBackup(ctx, &dynamodb.CreateBackupInput{TableName: aws.String("orders"), BackupName: aws.String("before-change")})
+	if err != nil || backup.BackupDetails.BackupStatus != ddbtypes.BackupStatusAvailable {
+		t.Fatalf("CreateBackup = %+v, %v", backup, err)
+	}
+	if _, err := c.UpdateContinuousBackups(ctx, &dynamodb.UpdateContinuousBackupsInput{TableName: aws.String("orders"),
+		PointInTimeRecoverySpecification: &ddbtypes.PointInTimeRecoverySpecification{PointInTimeRecoveryEnabled: aws.Bool(true)}}); err != nil {
+		t.Fatal(err)
+	}
+	put("c1", "1", "shipped")
+	put("c2", "1", "open")
+
+	described, err := c.DescribeBackup(ctx, &dynamodb.DescribeBackupInput{BackupArn: backup.BackupDetails.BackupArn})
+	if err != nil || *described.BackupDescription.SourceTableDetails.ItemCount != 1 {
+		t.Fatalf("DescribeBackup = %+v, %v", described, err)
+	}
+	list, err := c.ListBackups(ctx, &dynamodb.ListBackupsInput{TableName: aws.String("orders")})
+	if err != nil || len(list.BackupSummaries) != 1 {
+		t.Fatalf("ListBackups = %+v, %v", list, err)
+	}
+	restored, err := c.RestoreTableFromBackup(ctx, &dynamodb.RestoreTableFromBackupInput{BackupArn: backup.BackupDetails.BackupArn, TargetTableName: aws.String("orders-restored")})
+	if err != nil || *restored.TableDescription.ItemCount != 1 || restored.TableDescription.RestoreSummary == nil {
+		t.Fatalf("RestoreTableFromBackup = %+v, %v", restored, err)
+	}
+	got, err := c.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders-restored"), Key: map[string]ddbtypes.AttributeValue{"customer": s("c1"), "order": n("1")}})
+	if err != nil || got.Item["status"].(*ddbtypes.AttributeValueMemberS).Value != "open" {
+		t.Fatalf("restored item = %+v, %v", got, err)
+	}
+
+	pitr, err := c.DescribeContinuousBackups(ctx, &dynamodb.DescribeContinuousBackupsInput{TableName: aws.String("orders")})
+	if err != nil || pitr.ContinuousBackupsDescription.PointInTimeRecoveryDescription.PointInTimeRecoveryStatus != ddbtypes.PointInTimeRecoveryStatusEnabled {
+		t.Fatalf("DescribeContinuousBackups = %+v, %v", pitr, err)
+	}
+	latest, err := c.RestoreTableToPointInTime(ctx, &dynamodb.RestoreTableToPointInTimeInput{SourceTableName: aws.String("orders"), TargetTableName: aws.String("orders-now"), UseLatestRestorableTime: aws.Bool(true)})
+	if err != nil || *latest.TableDescription.ItemCount != 2 {
+		t.Fatalf("RestoreTableToPointInTime = %+v, %v", latest, err)
+	}
+	if _, err := c.DeleteBackup(ctx, &dynamodb.DeleteBackupInput{BackupArn: backup.BackupDetails.BackupArn}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.DescribeBackup(ctx, &dynamodb.DescribeBackupInput{BackupArn: backup.BackupDetails.BackupArn})
+	var missing *ddbtypes.BackupNotFoundException
+	if !errors.As(err, &missing) {
+		t.Fatalf("after delete: %v", err)
+	}
+}
