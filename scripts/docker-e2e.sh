@@ -1,0 +1,127 @@
+#!/bin/sh
+# Builds the Docker image, starts it with the Compose file users run, and exercises every
+# built service through the AWS CLI, as a user would. It then restarts the container and
+# checks the data survived. The container runs as it does for users: a non-root user, a
+# read-only filesystem and no capabilities.
+#
+# Usage: docker-e2e.sh
+#   NEXUS_IMAGE=<image>   test an existing image instead of building nexus:dev
+set -eu
+cd "$(dirname "$0")/.."
+
+image=${NEXUS_IMAGE:-}
+if [ -z "$image" ]; then
+	image=nexus:dev
+	docker build -q -t "$image" . >/dev/null
+fi
+project=nexus-e2e
+compose() { NEXUS_IMAGE=$image docker compose -p "$project" -f deploy/compose.yaml "$@"; }
+
+work=$(mktemp -d)
+cleanup() {
+	compose down -v >/dev/null 2>&1 || true
+	rm -rf "$work"
+}
+trap cleanup EXIT INT TERM
+
+compose up -d --wait >/dev/null 2>&1
+
+# Dummy credentials, and an unusable proxy so that no call can reach real AWS by mistake.
+export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1
+export HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=localhost,127.0.0.1
+# Path-style S3, which needs no wildcard DNS.
+printf '[default]\ns3 =\n    addressing_style = path\n' >"$work/config"
+export AWS_CONFIG_FILE="$work/config"
+aws() { command aws --endpoint-url http://localhost:4750 --output json "$@"; }
+
+passed=0
+check() {
+	name=$1
+	shift
+	if ! out=$("$@" 2>&1); then
+		printf 'FAIL  %s\n%s\n' "$name" "$out" >&2
+		exit 1
+	fi
+	passed=$((passed + 1))
+	printf 'ok    %s\n' "$name"
+}
+# expect fails unless a jq filter over the last output is true.
+expect() {
+	if ! printf '%s' "$out" | jq -e "$2" >/dev/null 2>&1; then
+		printf 'FAIL  %s: expected %s in\n%s\n' "$1" "$2" "$out" >&2
+		exit 1
+	fi
+}
+
+echo "STS"
+check "get-caller-identity" aws sts get-caller-identity
+expect "account" '.Account == "000000000000"'
+
+echo "IAM"
+check "create-role" aws iam create-role --role-name app --assume-role-policy-document \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+check "put-role-policy" aws iam put-role-policy --role-name app --policy-name read --policy-document \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'
+check "get-role" aws iam get-role --role-name app
+expect "role arn" '.Role.Arn == "arn:aws:iam::000000000000:role/app"'
+check "assume-role" aws sts assume-role --role-arn arn:aws:iam::000000000000:role/app --role-session-name e2e
+expect "session credentials" '.Credentials.AccessKeyId | startswith("ASIA")'
+
+echo "SQS"
+check "create-queue" aws sqs create-queue --queue-name orders
+queue=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "send-message" aws sqs send-message --queue-url "$queue" --message-body '{"id":1}'
+check "receive-message" aws sqs receive-message --queue-url "$queue"
+expect "message body" '.Messages[0].Body == "{\"id\":1}"'
+receipt=$(printf '%s' "$out" | jq -r '.Messages[0].ReceiptHandle')
+check "delete-message" aws sqs delete-message --queue-url "$queue" --receipt-handle "$receipt"
+
+echo "DynamoDB"
+check "create-table" aws dynamodb create-table --table-name orders --billing-mode PAY_PER_REQUEST \
+	--attribute-definitions AttributeName=customer,AttributeType=S AttributeName=id,AttributeType=N \
+	--key-schema AttributeName=customer,KeyType=HASH AttributeName=id,KeyType=RANGE \
+	--stream-specification StreamEnabled=true,StreamViewType=NEW_AND_OLD_IMAGES
+check "put-item" aws dynamodb put-item --table-name orders --item '{"customer":{"S":"ana"},"id":{"N":"1"},"total":{"N":"42.50"}}'
+check "update-item" aws dynamodb update-item --table-name orders --key '{"customer":{"S":"ana"},"id":{"N":"1"}}' \
+	--update-expression "SET total = total + :x" --expression-attribute-values '{":x":{"N":"7.5"}}' --return-values ALL_NEW
+expect "updated total" '.Attributes.total.N == "50"'
+check "query" aws dynamodb query --table-name orders --key-condition-expression "customer = :c" \
+	--expression-attribute-values '{":c":{"S":"ana"}}'
+expect "query count" '.Count == 1'
+check "execute-statement" aws dynamodb execute-statement --statement "SELECT * FROM orders WHERE customer = 'ana'"
+expect "PartiQL result" '.Items | length == 1'
+check "describe-stream" aws dynamodbstreams list-streams --table-name orders
+expect "stream" '.Streams | length == 1'
+
+echo "S3"
+check "create-bucket" aws s3api create-bucket --bucket photos
+head -c 20971520 /dev/urandom >"$work/big.bin"
+printf 'meow' >"$work/cat.txt"
+# The CLI uploads files over 8 MB in parts, so this exercises multipart uploads.
+check "cp large file (multipart)" aws s3 cp "$work/big.bin" s3://photos/videos/big.bin
+check "cp small file" aws s3 cp "$work/cat.txt" s3://photos/cat.txt --content-type text/plain --metadata color=black
+check "head-object" aws s3api head-object --bucket photos --key videos/big.bin
+expect "multipart ETag" '.ETag | test("-[0-9]+\"$")'
+check "list-objects-v2" aws s3api list-objects-v2 --bucket photos --delimiter /
+expect "listing" '(.Contents | length == 1) and (.CommonPrefixes[0].Prefix == "videos/")'
+check "copy-object" aws s3api copy-object --bucket photos --key copy.txt --copy-source photos/cat.txt
+check "get-object range" aws s3api get-object --bucket photos --key cat.txt --range bytes=1-2 "$work/range.txt"
+[ "$(cat "$work/range.txt")" = "eo" ] || { echo "FAIL  range contents: $(cat "$work/range.txt")" >&2; exit 1; }
+
+echo "Restart"
+compose restart >/dev/null 2>&1
+compose up -d --wait >/dev/null 2>&1
+check "object survives" aws s3 cp s3://photos/videos/big.bin "$work/back.bin"
+cmp -s "$work/big.bin" "$work/back.bin" || { echo "FAIL  the downloaded file differs from the upload" >&2; exit 1; }
+check "item survives" aws dynamodb get-item --table-name orders --key '{"customer":{"S":"ana"},"id":{"N":"1"}}'
+expect "item" '.Item.total.N == "50"'
+check "queue survives" aws sqs get-queue-url --queue-name orders
+check "role survives" aws iam get-role --role-name app
+
+echo "Clean up"
+check "rm recursive" aws s3 rm s3://photos --recursive
+check "delete-bucket" aws s3api delete-bucket --bucket photos
+check "delete-table" aws dynamodb delete-table --table-name orders
+check "delete-queue" aws sqs delete-queue --queue-url "$queue"
+
+printf '\nAll %d checks passed against the %s image.\n' "$passed" "$image"

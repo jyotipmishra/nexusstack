@@ -29,7 +29,8 @@ You need Go, plus Docker for the image test.
 | `make mutation` | Check that the tests catch deliberately broken code |
 | `make perf` | Fail on a large performance regression |
 | `make bench` | Run the performance benchmarks |
-| `make docker-smoke` | Build the image and test it through Compose |
+| `make docker-e2e` | Build the image, run it through Compose, and drive every service with the AWS CLI, including a restart |
+| `make ci` | Run CI's checks locally for the groups your branch changes, including `make docker-e2e` |
 
 To add an operation, run `go run ./cmd/nexus-dev new operation sqs ChangeMessageVisibility`, and follow what it prints.
 

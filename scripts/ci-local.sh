@@ -83,8 +83,8 @@ fi
 if [ -n "${NO_DOCKER:-}" ]; then
 	printf '\nSkipped the Docker image check, as NO_DOCKER asked. CI still runs it.\n'
 elif docker info >/dev/null 2>&1; then
-	step "Docker image builds and runs"
-	make docker-smoke || fail "Docker image"
+	step "Docker image runs every service, as users run it"
+	make docker-e2e || fail "Docker image"
 else
 	fail "Docker isn't running. Start it, or set NO_DOCKER=1 to skip this check"
 fi

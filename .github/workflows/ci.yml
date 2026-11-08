@@ -195,8 +195,8 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Install the AWS CLI
         run: pipx install awscli
-      - name: Build the image, start it with Compose, and call it with the AWS CLI
-        run: make docker-smoke
+      - name: Build the image, start it with Compose, and drive every service with the AWS CLI
+        run: make docker-e2e
       - name: Image builds for both architectures
         run: docker buildx build --platform linux/amd64,linux/arm64 .
 

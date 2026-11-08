@@ -5,7 +5,7 @@ EXCLUDE := $(MODULE)/internal/nexustest/
 # These must reach 100% from their own tests, not as a side effect of a large test.
 FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
-.PHONY: all ci hooks generate check lint test race coverage test-group coverage-merge foundations fuzz bench perf mutation docker-smoke clean
+.PHONY: all ci hooks generate check lint test race coverage test-group coverage-merge foundations fuzz bench perf mutation docker-e2e clean
 
 all: lint check coverage
 
@@ -113,13 +113,10 @@ mutation:
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool
 
-docker-smoke:
-	docker build -t nexus:dev .
-	NEXUS_IMAGE=nexus:dev docker compose -f deploy/compose.yaml up -d --wait
-	# The unusable proxy makes any call aimed at real AWS fail instead of leaving the machine.
-	HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=localhost,127.0.0.1 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=us-east-1 \
-		aws --endpoint-url http://localhost:4750 sqs create-queue --queue-name smoke
-	docker compose -f deploy/compose.yaml down -v
+# Builds the image, runs it with the Compose file users run, and drives every built service
+# through the AWS CLI, including a restart. See scripts/docker-e2e.sh.
+docker-e2e:
+	./scripts/docker-e2e.sh
 
 clean:
 	rm -rf cov
