@@ -14,7 +14,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # The nightly run fuzzes for over an hour, so it gets its own group and never holds up the
+  # runs for changes merged to main.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'nightly' || 'change' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
