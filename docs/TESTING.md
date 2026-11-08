@@ -190,7 +190,7 @@ CI also runs `govulncheck`, dependency and license scans, and an image scan. Any
 
 The pipeline runs in [ci.yml](../.github/workflows/ci.yml) and [release.yml](../.github/workflows/release.yml). It differs from the plan above in these ways:
 
-- **Passing CI can't be enforced yet.** GitHub requires a paid plan or a public repository for branch protection, so CI reports failures but can't block a merge. Until that changes, don't merge a pull request unless the `CI passed` check is green. When it becomes possible, require that one check.
+- **Passing CI can't be enforced yet.** GitHub requires a paid plan or a public repository for branch protection, so CI reports failures but can't block a merge. Until that changes, don't merge a pull request unless the `All checks passed` check is green. When it becomes possible, require that one check.
 - **No merge queue,** which needs a GitHub organization.
 - **Mutation testing covers whole packages,** rather than only changed lines, on every run. That's still fast enough.
 - **Performance checks catch large regressions only.** Shared CI machines vary too much to detect a 10% change reliably, so the floors in `test/perf` are set well below measured results. Memory isn't checked yet.
