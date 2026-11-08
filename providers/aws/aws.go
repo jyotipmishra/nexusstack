@@ -13,12 +13,15 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
+	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/restxml"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb"
 	gendynamodb "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodbstreams"
 	genstreams "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodbstreams/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam"
 	geniam "github.com/jyotipmishra/nexusstack/providers/aws/services/iam/api"
+	"github.com/jyotipmishra/nexusstack/providers/aws/services/s3"
+	gens3 "github.com/jyotipmishra/nexusstack/providers/aws/services/s3/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
 	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/services/sqs/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sts"
@@ -110,6 +113,7 @@ func New(o Options) *Provider {
 		{service: iam.New(), signing: geniam.SigningName, writeError: func(w http.ResponseWriter, err error) {
 			awsquery.WriteError(w, err, geniam.XMLNamespace)
 		}},
+		{service: s3.New(), signing: gens3.SigningName, writeError: restxml.WriteError},
 	}}
 }
 

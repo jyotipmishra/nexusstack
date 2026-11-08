@@ -54,7 +54,8 @@ func TestMatch(t *testing.T) {
 		{"DynamoDB by target", "", "DynamoDB_20120810.GetItem", true},
 		// Streams shares DynamoDB's signing name, so its target prefix must win.
 		{"Streams by target", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "DynamoDBStreams_20120810.GetRecords", true},
-		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/s3/aws4_request", "", false},
+		{"S3 by scope", "AWS4-HMAC-SHA256 Credential=a/b/c/s3/aws4_request", "", true},
+		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/lambda/aws4_request", "", false},
 		{"not aws", "Bearer x", "", false},
 		{"nothing", "", "", false},
 	} {
@@ -97,12 +98,20 @@ func TestAuthenticate(t *testing.T) {
 
 func TestProviderBasics(t *testing.T) {
 	p := New(Options{})
-	if p.Name() != "aws" || len(p.Services()) != 5 {
+	if p.Name() != "aws" || len(p.Services()) != 6 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}
 	w := httptest.NewRecorder()
 	p.WriteError(w, httptest.NewRequest("POST", "/", nil), errors.New("hidden"))
 	if w.Code != 500 || !strings.Contains(w.Header().Get("Content-Type"), "json") {
 		t.Fatalf("status = %d, %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	// S3 errors are XML.
+	r := httptest.NewRequest("GET", "/b", nil)
+	r.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=a/b/c/s3/aws4_request")
+	w = httptest.NewRecorder()
+	p.WriteError(w, r, errors.New("hidden"))
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "<Code>InternalError</Code>") {
+		t.Fatalf("S3: %d %s", w.Code, w.Body)
 	}
 }

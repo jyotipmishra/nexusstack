@@ -16,6 +16,9 @@ type Error struct {
 	// Fields are the error shape's other members, such as a cancelled transaction's
 	// CancellationReasons. JSON protocols send them beside the message.
 	Fields map[string]any
+	// Headers are response headers the error carries, such as the region S3 names when a
+	// bucket is addressed through the wrong one. Only REST protocols send them.
+	Headers map[string]string
 }
 
 func (e *Error) Error() string { return e.Type + ": " + e.Message }

@@ -1,0 +1,34 @@
+{
+  "operations": {
+    "CreateBucket": {
+      "level": "partial",
+      "gaps": "Grant headers, Object Lock, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept, but Block Public Access isn't applied, because access isn't checked locally yet.",
+      "sdkTests": ["TestSDKS3Buckets"],
+      "errorTests": ["TestCreateBucketValidation"]
+    },
+    "DeleteBucket": {
+      "level": "partial",
+      "gaps": "Objects aren't supported yet, so every bucket is empty and can be deleted.",
+      "sdkTests": ["TestSDKS3Buckets"],
+      "errorTests": ["TestBucketAccess"]
+    },
+    "GetBucketLocation": {
+      "level": "partial",
+      "gaps": "Only the owner can read it, because bucket policies aren't supported yet.",
+      "sdkTests": ["TestSDKS3Buckets"],
+      "errorTests": ["TestBucketAccess"]
+    },
+    "HeadBucket": {
+      "level": "partial",
+      "gaps": "Only the owner can use a bucket, because bucket policies and ACLs aren't evaluated yet.",
+      "sdkTests": ["TestSDKS3Buckets"],
+      "errorTests": ["TestBucketAccess"]
+    },
+    "ListBuckets": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKS3Buckets"],
+      "errorTests": ["TestListBuckets"]
+    }
+  }
+}

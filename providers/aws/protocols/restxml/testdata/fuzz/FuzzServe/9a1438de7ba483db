@@ -1,0 +1,6 @@
+go test fuzz v1
+string("POST")
+string("0?select&select-type=2")
+string("0")
+string("0")
+string("")

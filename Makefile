@@ -60,6 +60,7 @@ fuzz:
 	./scripts/fuzz.sh FuzzAuthenticate ./providers/aws
 	./scripts/fuzz.sh FuzzServe ./providers/aws/protocols/awsjson
 	./scripts/fuzz.sh FuzzServe ./providers/aws/protocols/awsquery
+	./scripts/fuzz.sh FuzzServe ./providers/aws/protocols/restxml
 	./scripts/fuzz.sh FuzzHostAllowed ./ingress
 	./scripts/fuzz.sh FuzzParse ./providers/aws/services/iam/policy
 	./scripts/fuzz.sh FuzzParse ./providers/aws/services/dynamodb/expr
@@ -88,6 +89,7 @@ mutation:
 	./scripts/mutation.sh 90 ./kernel/supervisor
 	./scripts/mutation.sh 90 ./providers/aws/protocols/awsjson
 	./scripts/mutation.sh 90 ./providers/aws/protocols/awsquery
+	./scripts/mutation.sh 90 ./providers/aws/protocols/restxml
 	./scripts/mutation.sh 90 ./providers/aws/awserr
 	./scripts/mutation.sh 90 ./ingress
 	./scripts/mutation.sh 80 ./providers/aws/services/sqs 'api/'
@@ -99,6 +101,7 @@ mutation:
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/attr
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/expr
 	./scripts/mutation.sh 80 ./providers/aws/services/dynamodbstreams 'api/'
+	./scripts/mutation.sh 80 ./providers/aws/services/s3 'api/'
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool
 

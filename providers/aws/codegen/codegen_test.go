@@ -246,14 +246,137 @@ func TestUnsupportedShapesFailClearly(t *testing.T) {
 		model []byte
 		want  string
 	}{
-		"query double": {queryModel("", `"a.b#D":{"type":"double"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#D"}}}`), "doubles are only supported for JSON protocols"},
-		"no namespace": {[]byte(`{"shapes":{"a.b#Q":{"type":"service","traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"}}}}}`), "XML namespace"},
-		"no protocol":  {[]byte(`{"shapes":{"a.b#Q":{"type":"service"}}}`), "awsJson1_0 and awsQuery"},
+		"query double":   {queryModel("", `"a.b#D":{"type":"double"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#D"}}}`), "doubles are only supported for JSON protocols"},
+		"no namespace":   {[]byte(`{"shapes":{"a.b#Q":{"type":"service","traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"}}}}}`), "XML namespace"},
+		"no protocol":    {[]byte(`{"shapes":{"a.b#Q":{"type":"service"}}}`), "awsJson1_0, awsQuery and restXml"},
+		"rest namespace": {[]byte(`{"shapes":{"a.b#R":{"type":"service","traits":{"aws.protocols#restXml":{},"aws.auth#sigv4":{"name":"r"}}}}}`), "XML namespace"},
+		"rest body map": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"GET","uri":"/"}}},
+"a.b#S":{"type":"string"},"a.b#M":{"type":"map","key":{"target":"a.b#S"},"value":{"target":"a.b#S"}},
+"a.b#In":{"type":"structure","members":{"m":{"target":"a.b#M"}}}`), "maps are only supported as prefixed headers"},
+		"rest prefix": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"GET","uri":"/"}}},
+"a.b#S":{"type":"string"},
+"a.b#In":{"type":"structure","members":{"t":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"zz:type"}}}}`), `unknown XML prefix "zz"`},
+		"rest no http": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"}},
+"a.b#In":{"type":"structure","members":{}}`), "http trait"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Generate(tc.model, "p"); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("err = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+const restService = `"a.b#R":{"type":"service","operations":[{"target":"a.b#Op"}],"traits":{"aws.protocols#restXml":{},"aws.auth#sigv4":{"name":"r"},"smithy.api#xmlNamespace":{"uri":"https://r.test/doc/"}}}`
+
+func restModel(shapes string) []byte {
+	return []byte(`{"shapes":{` + restService + "," + shapes + `}}`)
+}
+
+// TestRestXMLBindings covers what REST-XML needs from the model: routes from the http trait,
+// members bound to the path, query, headers and payload, timestamp formats, and XML names.
+func TestRestXMLBindings(t *testing.T) {
+	model := []byte(`{"shapes":{"a.b#R":{"type":"service","operations":[{"target":"a.b#Get"},{"target":"a.b#Put"},{"target":"a.b#Where"}],
+"traits":{"aws.protocols#restXml":{},"aws.auth#sigv4":{"name":"r"},"smithy.api#xmlNamespace":{"uri":"https://r.test/doc/"}}},
+"a.b#Get":{"type":"operation","input":{"target":"a.b#GetIn"},"output":{"target":"a.b#GetOut"},"traits":{"smithy.api#http":{"method":"GET","uri":"/{Bucket}/{Key+}?x-id=Get"}}},
+"a.b#Put":{"type":"operation","input":{"target":"a.b#PutIn"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"PUT","uri":"/{Bucket}?tagging&list-type=2","code":204}}},
+"a.b#Where":{"type":"operation","input":{"target":"a.b#WhereIn"},"output":{"target":"a.b#WhereOut"},"traits":{"smithy.api#http":{"method":"GET","uri":"/{Bucket}?location"},"aws.customizations#s3UnwrappedXmlOutput":{}}},
+"a.b#S":{"type":"string"},
+"a.b#N":{"type":"integer"},
+"a.b#When":{"type":"timestamp"},
+"a.b#Dated":{"type":"timestamp","traits":{"smithy.api#timestampFormat":"date-time"}},
+"a.b#Stream":{"type":"blob","traits":{"smithy.api#streaming":{}}},
+"a.b#Raw":{"type":"blob"},
+"a.b#Meta":{"type":"map","key":{"target":"a.b#S"},"value":{"target":"a.b#S"}},
+"a.b#Names":{"type":"list","member":{"target":"a.b#S","traits":{"smithy.api#xmlName":"Name"}}},
+"a.b#Tags":{"type":"structure","members":{"names":{"target":"a.b#Names"},"flat":{"target":"a.b#Names","traits":{"smithy.api#xmlFlattened":{}}},
+  "who":{"target":"a.b#S","traits":{"smithy.api#required":{}}},"kind":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:type"}},
+  "plain":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{}}}},"traits":{"smithy.api#xmlName":"Tagging"}},
+"a.b#Other":{"type":"structure","members":{"v":{"target":"a.b#S"}}},
+"a.b#GetIn":{"type":"structure","members":{
+  "Bucket":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+  "Key":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+  "max":{"target":"a.b#N","traits":{"smithy.api#httpQuery":"max-keys"}},
+  "since":{"target":"a.b#When","traits":{"smithy.api#httpHeader":"If-Modified-Since"}},
+  "until":{"target":"a.b#Dated","traits":{"smithy.api#httpHeader":"x-until"}},
+  "epoch":{"target":"a.b#When","traits":{"smithy.api#httpHeader":"x-epoch","smithy.api#timestampFormat":"epoch-seconds"}},
+  "after":{"target":"a.b#When","traits":{"smithy.api#httpQuery":"after"}},
+  "meta":{"target":"a.b#Meta","traits":{"smithy.api#httpPrefixHeaders":"x-amz-meta-"}}}},
+"a.b#GetOut":{"type":"structure","members":{
+  "Body":{"target":"a.b#Stream","traits":{"smithy.api#httpPayload":{},"smithy.api#required":{}}},
+  "Length":{"target":"a.b#N","traits":{"smithy.api#httpHeader":"Content-Length"}}}},
+"a.b#PutIn":{"type":"structure","members":{
+  "Bucket":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
+  "Tags":{"target":"a.b#Tags","traits":{"smithy.api#httpPayload":{}}},
+  "Other":{"target":"a.b#Other","traits":{"smithy.api#httpPayload":{},"smithy.api#xmlName":"Renamed"}},
+  "Raw":{"target":"a.b#Raw","traits":{"smithy.api#httpPayload":{}}},
+  "Body":{"target":"a.b#Stream","traits":{"smithy.api#httpPayload":{},"smithy.api#required":{}}}}},
+"a.b#WhereIn":{"type":"structure","members":{"Bucket":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},"Filter":{"target":"a.b#S"}}},
+"a.b#WhereOut":{"type":"structure","members":{"LocationConstraint":{"target":"a.b#S"}},"traits":{"smithy.api#xmlName":"LocationConstraint"}}
+}}`)
+	files, err := Generate(model, "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := strings.Join(strings.Fields(string(files["ops_gen.go"])), " ")
+	for _, want := range []string{
+		`XMLNamespace = "https://r.test/doc/"`,
+		`restxml.Op(restxml.Route{Method: "GET", Path: "/{Bucket}/{Key+}", ID: "Get", Status: 200}, h.Get)`,
+		`restxml.Op(restxml.Route{Method: "PUT", Path: "/{Bucket}", Query: map[string]string{"list-type": "2", "tagging": ""}, Status: 204}, h.Put)`,
+		`restxml.Op(restxml.Route{Method: "GET", Path: "/{Bucket}", Query: map[string]string{"location": ""}, Status: 200, InputRoot: "WhereIn", Root: "LocationConstraint", Unwrapped: true}, h.Where)`,
+	} {
+		if !strings.Contains(ops, want) {
+			t.Errorf("ops_gen.go is missing %q", want)
+		}
+	}
+	if strings.Contains(ops, "v.Body == nil") {
+		t.Error("a required stream was checked for presence, but it's always present")
+	}
+	types := strings.Join(strings.Fields(string(files["types_gen.go"])), " ")
+	for _, want := range []string{
+		"Bucket string `json:\"Bucket\" http:\"label=Bucket\" xml:\"-\"`",
+		"Max *int32 `json:\"max,omitempty\" http:\"query=max-keys\" xml:\"-\"`",
+		"Since *time.Time `json:\"since,omitempty\" http:\"header=If-Modified-Since,format=http-date\" xml:\"-\"`",
+		"Until *time.Time `json:\"until,omitempty\" http:\"header=x-until,format=date-time\" xml:\"-\"`",
+		"Epoch *time.Time `json:\"epoch,omitempty\" http:\"header=x-epoch,format=epoch-seconds\" xml:\"-\"`",
+		"After *time.Time `json:\"after,omitempty\" http:\"query=after\" xml:\"-\"`",
+		"Meta map[string]string `json:\"meta,omitempty\" http:\"headers=x-amz-meta-\" xml:\"-\"`",
+		"Body io.ReadCloser `json:\"-\" http:\"payload\" xml:\"-\"`",
+		"Tags *Tags `json:\"Tags,omitempty\" http:\"payload=Tagging\" xml:\"-\"`",
+		"Other *Other `json:\"Other,omitempty\" http:\"payload=Renamed\" xml:\"-\"`",
+		"Raw []byte `json:\"Raw,omitempty\" http:\"payload\" xml:\"-\"`",
+		"Names []string `json:\"names,omitempty\" xml:\"names>Name,omitempty\"`",
+		"Flat []string `json:\"flat,omitempty\" xml:\"flat,omitempty\"`",
+		"Who string `json:\"who\" xml:\"who\"`",
+		"Kind string `json:\"kind,omitempty\" xml:\"http://www.w3.org/2001/XMLSchema-instance type,attr,omitempty\"`",
+		"Plain string `json:\"plain,omitempty\" xml:\"plain,attr,omitempty\"`",
+		"Filter string `json:\"Filter,omitempty\" xml:\"Filter,omitempty\"`",
+		`"io"`,
+	} {
+		if !strings.Contains(types, want) {
+			t.Errorf("types_gen.go is missing %q", want)
+		}
+	}
+	tests := string(files["gen_gen_test.go"])
+	xmlTrip := tests[strings.Index(tests, "TestStructuresRoundTripThroughXML"):strings.Index(tests, "TestRequestsRoundTrip")]
+	for _, want := range []string{"TestRequestsRoundTrip", "TestResponsesRoundTrip", "func dropStreams(v any)"} {
+		if !strings.Contains(tests, want) {
+			t.Errorf("gen_gen_test.go is missing %q", want)
+		}
+	}
+	// Inputs and outputs are bound to HTTP, so the request and response round trips check
+	// them. Only the structures inside them are round-tripped through XML on their own.
+	if !strings.Contains(xmlTrip, `"Tags":`) || strings.Contains(xmlTrip, `"GetIn":`) {
+		t.Errorf("the XML round trip covers the wrong structures:\n%s", xmlTrip)
+	}
+
+	// Without streams, the generated tests still need dropStreams, but it does nothing.
+	files, err = Generate(restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"GET","uri":"/"}}},
+"a.b#In":{"type":"structure","members":{}}`), "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(files["gen_gen_test.go"]), "func dropStreams(any) {}") {
+		t.Error("the no-op dropStreams is missing")
 	}
 }
