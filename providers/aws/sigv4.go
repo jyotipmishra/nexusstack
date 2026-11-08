@@ -5,8 +5,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"hash"
+	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,8 +23,12 @@ const (
 	amzDateFormat = "20060102T150405Z"
 	maxClockSkew  = 15 * time.Minute // The limit AWS applies.
 	unsignedBody  = "UNSIGNED-PAYLOAD"
-	sigv4Scheme   = "AWS4-HMAC-SHA256"
+	// unsignedStreaming is an aws-chunked body whose chunks aren't signed, with a trailer.
+	unsignedStreaming = "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
+	sigv4Scheme       = "AWS4-HMAC-SHA256"
 )
+
+var validPayloadHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func hmacSHA256(key []byte, data string) []byte {
 	h := hmac.New(sha256.New, key)
@@ -120,7 +128,7 @@ func checkPayload(r *http.Request, body []byte) (string, error) {
 	case strings.HasPrefix(declared, "STREAMING-"):
 		return "", awsjson.Unsupported("Streaming request signatures")
 	case declared != actual:
-		return "", &awsjson.Error{Type: "XAmzContentSHA256Mismatch", Status: http.StatusBadRequest, Message: "The request body doesn't match its declared hash"}
+		return "", contentMismatch()
 	}
 	return declared, nil
 }
@@ -159,8 +167,50 @@ func checkDate(r *http.Request, cred Credential, now time.Time) error {
 	return nil
 }
 
-// verifySignature checks a request's SigV4 signature using the caller's secret key.
-func verifySignature(r *http.Request, cred Credential, secret string, body []byte, now time.Time) error {
+// s3Payload returns the payload hash an S3 request's signature covers. S3 requires the
+// header. When it's a real hash, the body is wrapped so that reading it to the end checks it.
+func s3Payload(r *http.Request) (string, error) {
+	declared := r.Header.Get("X-Amz-Content-Sha256")
+	switch {
+	case declared == unsignedBody || declared == unsignedStreaming:
+		return declared, nil
+	case strings.HasPrefix(declared, "STREAMING-"):
+		return "", awsjson.Unsupported("Signed streaming uploads, when signatures are checked,")
+	case declared == "":
+		return "", &awsjson.Error{Type: "InvalidRequest", Status: http.StatusBadRequest, Message: "Missing required header for this request: x-amz-content-sha256"}
+	case !validPayloadHash.MatchString(declared):
+		return "", &awsjson.Error{Type: "InvalidArgument", Status: http.StatusBadRequest, Message: "x-amz-content-sha256 must be UNSIGNED-PAYLOAD, STREAMING-UNSIGNED-PAYLOAD-TRAILER, or a valid sha256 value."}
+	}
+	r.Body = &hashCheck{body: r.Body, hash: sha256.New(), want: declared}
+	return declared, nil
+}
+
+// hashCheck fails the read that reaches the end of a body whose SHA-256 isn't the one
+// declared. A service storing the body then discards what it wrote.
+type hashCheck struct {
+	body io.ReadCloser
+	hash hash.Hash
+	want string
+}
+
+func (c *hashCheck) Read(p []byte) (int, error) {
+	n, err := c.body.Read(p)
+	c.hash.Write(p[:n]) // Writing to a hash can't fail.
+	if errors.Is(err, io.EOF) && hex.EncodeToString(c.hash.Sum(nil)) != c.want {
+		return n, contentMismatch()
+	}
+	return n, err
+}
+
+func (c *hashCheck) Close() error { return c.body.Close() }
+
+func contentMismatch() error {
+	return &awsjson.Error{Type: "XAmzContentSHA256Mismatch", Status: http.StatusBadRequest, Message: "The request body doesn't match its declared hash"}
+}
+
+// verifySignature checks a request's SigV4 signature using the caller's secret key, given
+// the payload hash it covers.
+func verifySignature(r *http.Request, cred Credential, secret, payload string, now time.Time) error {
 	if cred.Signature == "" || cred.SignedHeaders == "" {
 		return incomplete("The Authorization header needs SignedHeaders and Signature")
 	}
@@ -169,10 +219,6 @@ func verifySignature(r *http.Request, cred Credential, secret string, body []byt
 		return err
 	}
 	if err := checkDate(r, cred, now); err != nil {
-		return err
-	}
-	payload, err := checkPayload(r, body)
-	if err != nil {
 		return err
 	}
 	query, err := canonicalQuery(r.URL.RawQuery)

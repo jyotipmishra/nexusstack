@@ -91,6 +91,7 @@ func TestAcceptsRealSignatures(t *testing.T) {
 
 func TestAcceptsSingleEncodedPathForS3(t *testing.T) {
 	r := httptest.NewRequest("GET", "http://localhost:4750/my%20bucket/key", nil)
+	r.Header.Set("X-Amz-Content-Sha256", hashHex(nil))
 	creds := awssdk.Credentials{AccessKeyID: testKey, SecretAccessKey: testSecret}
 	err := v4.NewSigner().SignHTTP(context.Background(), creds, r, hashHex(nil), "s3", "us-east-1", signTime, func(o *v4.SignerOptions) {
 		o.DisableURIPathEscaping = true
@@ -100,6 +101,61 @@ func TestAcceptsSingleEncodedPathForS3(t *testing.T) {
 	}
 	if _, err := enforcing().Authenticate(r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// signedS3 signs an S3 request that declares payload as its body's hash.
+func signedS3(t *testing.T, body, payload string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest("PUT", "http://localhost:4750/bucket/key", strings.NewReader(body))
+	if payload != "" {
+		r.Header.Set("X-Amz-Content-Sha256", payload)
+	}
+	creds := awssdk.Credentials{AccessKeyID: testKey, SecretAccessKey: testSecret}
+	if err := v4.NewSigner().SignHTTP(context.Background(), creds, r, payload, "s3", "us-east-1", signTime, func(o *v4.SignerOptions) {
+		o.DisableURIPathEscaping = true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// TestS3BodiesAreCheckedAsTheyAreRead covers S3, whose bodies are too large to read up front.
+func TestS3BodiesAreCheckedAsTheyAreRead(t *testing.T) {
+	for _, payload := range []string{hashHex([]byte("contents")), unsignedBody, unsignedStreaming} {
+		r := signedS3(t, "contents", payload)
+		if _, err := enforcing().Authenticate(r); err != nil {
+			t.Fatalf("%s: %v", payload, err)
+		}
+		if got, err := io.ReadAll(r.Body); err != nil || string(got) != "contents" {
+			t.Fatalf("%s: %q %v", payload, got, err)
+		}
+		if err := r.Body.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// The signature covers the declared hash, so a different body fails only once it's read.
+	r := signedS3(t, "tampered", hashHex([]byte("contents")))
+	if _, err := enforcing().Authenticate(r); err != nil {
+		t.Fatal(err)
+	}
+	var e *awsjson.Error
+	if _, err := io.ReadAll(r.Body); !errors.As(err, &e) || e.Type != "XAmzContentSHA256Mismatch" {
+		t.Fatalf("err = %v", err)
+	}
+
+	for payload, want := range map[string]string{
+		"":                                   "InvalidRequest",
+		"STREAMING-AWS4-HMAC-SHA256-PAYLOAD": "NotImplemented",
+		"not-a-hash":                         "InvalidArgument",
+		strings.ToUpper(hashHex(nil)):        "InvalidArgument",
+	} {
+		r := signedS3(t, "", payload)
+		_, err := enforcing().Authenticate(r)
+		if !errors.As(err, &e) || !strings.HasSuffix(e.Type, want) {
+			t.Errorf("%q: err = %v, want %s", payload, err, want)
+		}
 	}
 }
 

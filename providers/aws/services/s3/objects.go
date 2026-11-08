@@ -1,0 +1,901 @@
+package s3
+
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
+	"github.com/jyotipmishra/nexusstack/kernel/store"
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
+	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/s3/api"
+)
+
+const (
+	maxKeyLength    = 1024
+	maxMetadataSize = 2 << 10
+	maxObjectTags   = 10
+	maxCopySize     = 5 << 30
+	defaultClass    = "STANDARD"
+	defaultSSE      = "AES256"
+	defaultType     = "binary/octet-stream"
+	nullVersion     = "null"
+	checksumFull    = "FULL_OBJECT"
+	maxParts        = 10000
+)
+
+var (
+	storageClasses = []string{"STANDARD", "REDUCED_REDUNDANCY", "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING", "GLACIER", "DEEP_ARCHIVE", "GLACIER_IR", "SNOW"}
+	// archived classes can't be read until they're restored.
+	archived   = []string{"GLACIER", "DEEP_ARCHIVE"}
+	objectACLs = []string{"private", "public-read", "public-read-write", "authenticated-read", "aws-exec-read", "bucket-owner-read", "bucket-owner-full-control"}
+)
+
+// objectHeaders are the stored HTTP headers an object is served with.
+type objectHeaders struct {
+	CacheControl            string `json:",omitempty"`
+	ContentDisposition      string `json:",omitempty"`
+	ContentEncoding         string `json:",omitempty"`
+	ContentLanguage         string `json:",omitempty"`
+	Expires                 string `json:",omitempty"`
+	WebsiteRedirectLocation string `json:",omitempty"`
+}
+
+type object struct {
+	bucket, key, version string
+	blob                 string
+	size                 int64
+	etag                 string // The MD5 in hex, without quotes.
+	modified             int64
+	contentType          string
+	headers              objectHeaders
+	metadata             map[string]string
+	storageClass         string
+	checksumAlgorithm    string
+	checksum             string
+	sse, kmsKey          string
+	acl                  string
+	tags                 []gen.Tag
+}
+
+const objectColumns = `bucket, key, version, blob, size, etag, modified, content_type, headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags`
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanObject(row scanner) (object, error) {
+	var o object
+	var headers, metadata, tags string
+	err := row.Scan(&o.bucket, &o.key, &o.version, &o.blob, &o.size, &o.etag, &o.modified, &o.contentType, &headers, &metadata,
+		&o.storageClass, &o.checksumAlgorithm, &o.checksum, &o.sse, &o.kmsKey, &o.acl, &tags)
+	if err != nil {
+		return o, err
+	}
+	return o, errors.Join(json.Unmarshal([]byte(headers), &o.headers), json.Unmarshal([]byte(metadata), &o.metadata), json.Unmarshal([]byte(tags), &o.tags))
+}
+
+func (o object) quotedETag() string { return `"` + o.etag + `"` }
+
+func (o object) lastModified() *time.Time {
+	t := time.UnixMilli(o.modified).UTC()
+	return &t
+}
+
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// currentObject returns the object stored under a key, if there is one.
+func currentObject(ctx context.Context, q querier, bucket, key string) (object, bool, error) {
+	o, err := scanObject(q.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion))
+	if errors.Is(err, sql.ErrNoRows) {
+		return o, false, nil
+	}
+	return o, err == nil, err
+}
+
+func noSuchKey(key string) error {
+	e := gen.NewNoSuchKeyError("The specified key does not exist.")
+	e.Fields = map[string]any{"Key": key}
+	return e
+}
+
+func preconditionFailed(condition string) error {
+	e := s3Error("PreconditionFailed", http.StatusPreconditionFailed, "At least one of the pre-conditions you specified did not hold")
+	e.Fields = map[string]any{"Condition": condition}
+	return e
+}
+
+func invalidRequest(message string) error {
+	return s3Error("InvalidRequest", http.StatusBadRequest, message)
+}
+
+func checkKey(key string) error {
+	if len(key) > maxKeyLength {
+		return s3Error("KeyTooLongError", http.StatusBadRequest, "Your key is too long")
+	}
+	return nil
+}
+
+// checkVersion accepts the version every object has until versioning arrives.
+func checkVersion(version string) error {
+	if version != "" && version != nullVersion {
+		return invalidArgument("Invalid version id specified")
+	}
+	return nil
+}
+
+// etagMatches reports whether an If-Match or If-None-Match list names an ETag.
+func etagMatches(list, etag string) bool {
+	for item := range strings.SplitSeq(list, ",") {
+		item = strings.Trim(strings.TrimPrefix(strings.TrimSpace(item), "W/"), `"`)
+		if item == "*" || item == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// readConditions are the conditional request headers of a read.
+type readConditions struct {
+	ifMatch, ifNoneMatch               string
+	ifModifiedSince, ifUnmodifiedSince *time.Time
+}
+
+// check applies conditions as HTTP specifies: a failed If-Match is 412 and a matched
+// If-None-Match is 304, and each date check applies only without its ETag check.
+func (c readConditions) check(o object) error {
+	modified := time.UnixMilli(o.modified).Truncate(time.Second)
+	switch {
+	case c.ifMatch != "" && !etagMatches(c.ifMatch, o.etag):
+		return preconditionFailed("If-Match")
+	case c.ifMatch == "" && c.ifUnmodifiedSince != nil && modified.After(*c.ifUnmodifiedSince):
+		return preconditionFailed("If-Unmodified-Since")
+	case c.ifNoneMatch != "" && etagMatches(c.ifNoneMatch, o.etag):
+		return notModified()
+	case c.ifNoneMatch == "" && c.ifModifiedSince != nil && !modified.After(*c.ifModifiedSince):
+		return notModified()
+	}
+	return nil
+}
+
+func notModified() error {
+	return s3Error("NotModified", http.StatusNotModified, "Not Modified")
+}
+
+// settings are the stored attributes of a new object, other than its contents.
+type settings struct {
+	contentType, storageClass, sse, kmsKey, acl string
+	headers                                     objectHeaders
+	metadata                                    map[string]string
+	tags                                        []gen.Tag
+}
+
+// writeOptions are the request members that decide an object's settings, shared by the
+// operations that create objects.
+type writeOptions struct {
+	acl, grants, storageClass, sse, kmsKey, sseCustomer, tagging string
+	lockMode, lockHold                                           string
+	lockUntil                                                    *time.Time
+	metadata                                                     map[string]string
+}
+
+// checkWrite validates the options of a write to a bucket.
+func checkWrite(b bucket, o writeOptions) error {
+	if o.storageClass != "" && !slices.Contains(storageClasses, o.storageClass) {
+		return s3Error("InvalidStorageClass", http.StatusBadRequest, "The storage class you specified is not valid")
+	}
+	if o.acl != "" && !slices.Contains(objectACLs, o.acl) {
+		return invalidArgument("The x-amz-acl header value " + o.acl + " isn't valid")
+	}
+	// Without ACLs, only those that give the bucket owner full control are accepted.
+	if b.ownership == defaultOwnership && (o.grants != "" || o.acl != "" && o.acl != "private" && o.acl != "bucket-owner-full-control") {
+		return s3Error("AccessControlListNotSupported", http.StatusBadRequest, "The bucket does not allow ACLs")
+	}
+	switch {
+	case o.grants != "":
+		return awserr.Unsupported("Grant headers")
+	case o.sseCustomer != "":
+		return awserr.Unsupported("Server-side encryption with customer keys")
+	case o.sse != "" && o.sse != defaultSSE && o.sse != "aws:kms" && o.sse != "aws:kms:dsse":
+		return invalidArgument("The encryption method specified is not supported")
+	case o.kmsKey != "" && !strings.HasPrefix(o.sse, "aws:kms"):
+		return invalidArgument("Server Side Encryption with AWS KMS managed key requires HTTP header x-amz-server-side-encryption : aws:kms")
+	case o.lockMode != "" || o.lockHold != "" || o.lockUntil != nil:
+		return invalidRequest("Bucket is missing Object Lock Configuration")
+	}
+	size := 0
+	for k, v := range o.metadata {
+		size += len(k) + len(v)
+	}
+	if size > maxMetadataSize {
+		return s3Error("MetadataTooLarge", http.StatusBadRequest, "Your metadata headers exceed the maximum allowed metadata size")
+	}
+	_, err := parseTagging(o.tagging)
+	return err
+}
+
+// parseTagging reads tags sent as a query string, as x-amz-tagging sends them.
+func parseTagging(text string) ([]gen.Tag, error) {
+	if text == "" {
+		return nil, nil
+	}
+	values, err := url.ParseQuery(text)
+	if err != nil {
+		return nil, s3Error("InvalidArgument", http.StatusBadRequest, "The header 'x-amz-tagging' shall be encoded as UTF-8 then URLEncoded URL query parameters without tag name duplicates.")
+	}
+	var tags []gen.Tag
+	for key, list := range values {
+		if len(list) > 1 {
+			return nil, s3Error("InvalidTag", http.StatusBadRequest, "Cannot provide multiple Tags with the same key")
+		}
+		tags = append(tags, gen.Tag{Key: key, Value: list[0]})
+	}
+	slices.SortFunc(tags, func(a, b gen.Tag) int { return strings.Compare(a.Key, b.Key) })
+	if len(tags) > maxObjectTags {
+		return nil, s3Error("BadRequest", http.StatusBadRequest, "Object tags cannot be greater than 10")
+	}
+	return tags, checkTags(tags)
+}
+
+// settingsOf turns validated write options into an object's settings.
+func settingsOf(o writeOptions, contentType string, headers objectHeaders) settings {
+	tags, _ := parseTagging(o.tagging) // checkWrite has validated them.
+	s := settings{contentType: contentType, storageClass: o.storageClass, sse: o.sse, kmsKey: o.kmsKey, acl: o.acl, headers: headers, metadata: o.metadata, tags: tags}
+	if s.contentType == "" {
+		s.contentType = defaultType
+	}
+	if s.storageClass == "" {
+		s.storageClass = defaultClass
+	}
+	if s.sse == "" {
+		s.sse = defaultSSE
+	}
+	if s.acl == "" {
+		s.acl = defaultACL
+	}
+	if s.metadata == nil {
+		s.metadata = map[string]string{}
+	}
+	return s
+}
+
+// upload is an object's contents as a request delivers them.
+type upload struct {
+	body              io.Reader
+	contentMD5        string
+	declaredAlgorithm string
+	checksums         checksumValues
+	contentEncoding   string
+}
+
+// received is an upload once it's stored and checked.
+type received struct {
+	ref               blob.Ref
+	checksumAlgorithm string
+	checksum          string
+}
+
+// receive stores an upload's contents in the blob store, decoding aws-chunked bodies, and
+// checks it against the digests and checksums the request declared.
+func (s *Service) receive(ctx context.Context, u upload) (received, error) {
+	headers := requestHeaders(ctx)
+	md5Header, err := checkContentMD5(u.contentMD5)
+	if err != nil {
+		return received{}, err
+	}
+	chunked := isChunked(headers, u.contentEncoding)
+	trailer := ""
+	if chunked {
+		trailer = headers.Get("X-Amz-Trailer")
+	}
+	expect, err := chooseChecksum(u.declaredAlgorithm, u.checksums, trailer)
+	if err != nil {
+		return received{}, err
+	}
+	body := u.body
+	if body == nil {
+		body = http.NoBody
+	}
+	var chunks *chunkedReader
+	if chunked {
+		chunks = newChunkedReader(body)
+		body = chunks
+	}
+	h := checksums[expect.algorithm]()
+	ref, err := s.blobs.Put(io.TeeReader(body, h))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		var e *awserr.Error
+		switch {
+		case errors.As(err, &tooLarge):
+			return received{}, s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
+		case errors.As(err, &e):
+			return received{}, e
+		}
+		return received{}, err
+	}
+	if chunked {
+		if declared := headers.Get("X-Amz-Decoded-Content-Length"); declared != "" && declared != strconv.FormatInt(ref.Size, 10) {
+			return received{}, incompleteBody()
+		}
+		if expect.trailer {
+			if expect.value = chunks.trailer[checksumHeader(expect.algorithm)]; expect.value == "" {
+				return received{}, invalidChecksum("The x-amz-trailer header named a checksum the trailer didn't contain")
+			}
+		}
+	}
+	got := encodeSum(h)
+	if expect.value != "" && expect.value != got {
+		return received{}, badDigest(expect.algorithm)
+	}
+	sum, _ := hex.DecodeString(ref.MD5) // The blob store always returns valid hex.
+	if md5Header != "" && md5Header != base64.StdEncoding.EncodeToString(sum) {
+		return received{}, s3Error("BadDigest", http.StatusBadRequest, "The Content-MD5 you specified did not match what we received.")
+	}
+	return received{ref: ref, checksumAlgorithm: expect.algorithm, checksum: got}, nil
+}
+
+// writeConditions are the conditional headers of a write.
+type writeConditions struct {
+	ifMatch, ifNoneMatch string
+}
+
+func (c writeConditions) check(existing object, found bool) error {
+	switch {
+	case c.ifNoneMatch == "*" && found:
+		return preconditionFailed("If-None-Match")
+	case c.ifMatch != "" && !found:
+		return noSuchKey(existing.key)
+	case c.ifMatch != "" && !etagMatches(c.ifMatch, existing.etag):
+		return preconditionFailed("If-Match")
+	}
+	return nil
+}
+
+func checkWriteConditions(c writeConditions) error {
+	if c.ifNoneMatch != "" && c.ifNoneMatch != "*" {
+		return s3Error("NotImplemented", http.StatusNotImplemented, "A header you provided implies functionality that is not implemented")
+	}
+	return nil
+}
+
+// save stores an object's metadata, replacing what the key held, once the bucket and
+// the conditions are confirmed in the same transaction.
+func (s *Service) save(ctx context.Context, o object, c writeConditions) error {
+	headers, _ := json.Marshal(o.headers) // These hold only strings.
+	metadata, _ := json.Marshal(o.metadata)
+	tags, _ := json.Marshal(o.tags)
+	return store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buckets WHERE name = ?)`, o.bucket).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return noSuchBucket(o.bucket) // Deleted while the contents were uploading.
+		}
+		existing, found, err := currentObject(ctx, tx, o.bucket, o.key)
+		if err != nil {
+			return err
+		}
+		existing.key = o.key
+		if err := c.check(existing, found); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO objects (`+objectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (bucket, key, version) DO UPDATE SET blob = excluded.blob, size = excluded.size, etag = excluded.etag,
+			modified = excluded.modified, content_type = excluded.content_type, headers = excluded.headers, metadata = excluded.metadata,
+			storage_class = excluded.storage_class, checksum_algorithm = excluded.checksum_algorithm, checksum = excluded.checksum,
+			sse = excluded.sse, kms_key = excluded.kms_key, acl = excluded.acl, tags = excluded.tags`,
+			o.bucket, o.key, o.version, o.blob, o.size, o.etag, o.modified, o.contentType, string(headers), string(metadata),
+			o.storageClass, o.checksumAlgorithm, o.checksum, o.sse, o.kmsKey, o.acl, string(tags))
+		return err
+	})
+}
+
+func newObject(bucket, key string, r received, st settings, now int64) object {
+	return object{
+		bucket: bucket, key: key, version: nullVersion, blob: r.ref.SHA256, size: r.ref.Size, etag: r.ref.MD5, modified: now,
+		contentType: st.contentType, headers: st.headers, metadata: st.metadata, storageClass: st.storageClass,
+		checksumAlgorithm: r.checksumAlgorithm, checksum: r.checksum, sse: st.sse, kmsKey: st.kmsKey, acl: st.acl, tags: st.tags,
+	}
+}
+
+// PutObject stores an object.
+func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen.PutObjectOutput, error) {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
+		return nil, err
+	}
+	opts := writeOptions{
+		acl: in.ACL, grants: in.GrantFullControl + in.GrantRead + in.GrantReadACP + in.GrantWriteACP, storageClass: in.StorageClass,
+		sse: in.ServerSideEncryption, kmsKey: in.SSEKMSKeyId, sseCustomer: in.SSECustomerAlgorithm + in.SSECustomerKey, tagging: in.Tagging,
+		lockMode: in.ObjectLockMode, lockHold: in.ObjectLockLegalHoldStatus, lockUntil: in.ObjectLockRetainUntilDate, metadata: in.Metadata,
+	}
+	conditions := writeConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch}
+	switch {
+	case in.WriteOffsetBytes != nil:
+		return nil, awserr.Unsupported("Appending to objects")
+	case in.ContentLength != nil && *in.ContentLength > maxObjectSize:
+		return nil, s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
+	}
+	if err := firstError(checkKey(in.Key), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
+		return nil, err
+	}
+	r, err := s.receive(ctx, upload{body: in.Body, contentMD5: in.ContentMD5, declaredAlgorithm: in.ChecksumAlgorithm, contentEncoding: in.ContentEncoding,
+		checksums: checksumValues{"CRC32": in.ChecksumCRC32, "CRC32C": in.ChecksumCRC32C, "CRC64NVME": in.ChecksumCRC64NVME, "SHA1": in.ChecksumSHA1,
+			"SHA256": in.ChecksumSHA256, "MD5": in.ChecksumMD5, "SHA512": in.ChecksumSHA512, "XXHASH64": in.ChecksumXXHASH64,
+			"XXHASH3": in.ChecksumXXHASH3, "XXHASH128": in.ChecksumXXHASH128}})
+	if err != nil {
+		return nil, err
+	}
+	headers := objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition, ContentEncoding: withoutChunked(in.ContentEncoding),
+		ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation}
+	o := newObject(in.Bucket, in.Key, r, settingsOf(opts, in.ContentType, headers), s.nowMillis())
+	if err := s.save(ctx, o, conditions); err != nil {
+		return nil, err
+	}
+	out := &gen.PutObjectOutput{ETag: o.quotedETag(), ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, ChecksumType: checksumFull}
+	setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
+	return out, nil
+}
+
+// firstError returns the first error, so a client sees one clear problem.
+func firstError(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setChecksum fills the output member for an object's checksum algorithm.
+func setChecksum(crc32, crc32c, crc64nvme, sha1, sha256, md5, sha512 *string, o object) {
+	targets := map[string]*string{"CRC32": crc32, "CRC32C": crc32c, "CRC64NVME": crc64nvme, "SHA1": sha1, "SHA256": sha256, "MD5": md5, "SHA512": sha512}
+	if target, ok := targets[o.checksumAlgorithm]; ok {
+		*target = o.checksum
+	}
+}
+
+// readable finds an object for reading.
+func (s *Service) readable(ctx context.Context, bucketName, key, version, expectedOwner, sseCustomer string) (object, error) {
+	if _, err := s.findBucket(ctx, bucketName, expectedOwner, false); err != nil {
+		return object{}, err
+	}
+	if err := checkVersion(version); err != nil {
+		return object{}, err
+	}
+	if sseCustomer != "" {
+		return object{}, awserr.Unsupported("Server-side encryption with customer keys")
+	}
+	o, found, err := currentObject(ctx, s.db, bucketName, key)
+	switch {
+	case err != nil:
+		return o, err
+	case !found:
+		return o, noSuchKey(key)
+	}
+	return o, nil
+}
+
+// byteRange is the part of an object a read returns. end is inclusive.
+type byteRange struct {
+	start, end int64
+	partial    bool
+}
+
+func (r byteRange) length() int64 { return r.end - r.start + 1 }
+
+func invalidRange(header string, size int64) error {
+	e := s3Error("InvalidRange", http.StatusRequestedRangeNotSatisfiable, "The requested range is not satisfiable")
+	e.Fields = map[string]any{"RangeRequested": header, "ActualObjectSize": size}
+	return e
+}
+
+// chooseRange interprets a Range header or part number. As on S3, a range it can't parse,
+// or one with several parts, is ignored and the whole object is returned.
+func chooseRange(size int64, header string, part *int32) (byteRange, error) {
+	whole := byteRange{start: 0, end: size - 1}
+	if part != nil {
+		switch {
+		case header != "":
+			return whole, invalidRequest("Cannot specify both Range header and partNumber query parameter")
+		case *part < 1 || *part > maxParts:
+			return whole, invalidArgument("Part number must be an integer between 1 and 10000, inclusive")
+		case *part > 1:
+			return whole, s3Error("InvalidPartNumber", http.StatusRequestedRangeNotSatisfiable, "The requested partnumber is not satisfiable")
+		}
+		// An object uploaded in one go has a single part: all of it.
+		whole.partial = size > 0
+		return whole, nil
+	}
+	spec, ok := strings.CutPrefix(header, "bytes=")
+	if !ok || strings.Contains(spec, ",") {
+		return whole, nil
+	}
+	first, last, ok := strings.Cut(spec, "-")
+	if !ok {
+		return whole, nil
+	}
+	var r byteRange
+	if first == "" {
+		n, err := strconv.ParseInt(last, 10, 64)
+		if err != nil || n < 0 {
+			return whole, nil
+		}
+		if n == 0 {
+			return whole, invalidRange(header, size)
+		}
+		r = byteRange{start: max(0, size-n), end: size - 1}
+	} else {
+		start, err := strconv.ParseInt(first, 10, 64)
+		if err != nil || start < 0 {
+			return whole, nil
+		}
+		end := size - 1
+		if last != "" {
+			if end, err = strconv.ParseInt(last, 10, 64); err != nil || end < start {
+				return whole, nil
+			}
+		}
+		r = byteRange{start: start, end: min(end, size-1)}
+	}
+	if r.start >= size {
+		return whole, invalidRange(header, size)
+	}
+	r.partial = true
+	return r, nil
+}
+
+func expiresOverride(t *time.Time, stored string) string {
+	if t == nil {
+		return stored
+	}
+	return t.UTC().Format(http.TimeFormat)
+}
+
+func override(requested, stored string) string {
+	if requested != "" {
+		return requested
+	}
+	return stored
+}
+
+// open returns the part of an object's contents a read asked for.
+func (s *Service) open(o object, r byteRange) (io.ReadCloser, error) {
+	f, err := s.blobs.Open(o.blob)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.NewSectionReader(f, r.start, r.length()), f}, nil
+}
+
+// readObject finds and checks an object for GetObject and HeadObject.
+func (s *Service) readObject(ctx context.Context, bucketName, key, version, expectedOwner, sseCustomer, rangeHeader string, part *int32, c readConditions) (object, byteRange, error) {
+	o, err := s.readable(ctx, bucketName, key, version, expectedOwner, sseCustomer)
+	if err != nil {
+		return o, byteRange{}, err
+	}
+	if err := c.check(o); err != nil {
+		return o, byteRange{}, err
+	}
+	r, err := chooseRange(o.size, rangeHeader, part)
+	return o, r, err
+}
+
+func contentRange(r byteRange, size int64) string {
+	if !r.partial {
+		return ""
+	}
+	return "bytes " + strconv.FormatInt(r.start, 10) + "-" + strconv.FormatInt(r.end, 10) + "/" + strconv.FormatInt(size, 10)
+}
+
+func storageClassHeader(class string) string {
+	if class == defaultClass {
+		return "" // S3 leaves the header out for STANDARD.
+	}
+	return class
+}
+
+func tagCount(tags []gen.Tag) *int32 {
+	if len(tags) == 0 {
+		return nil
+	}
+	n := int32(len(tags))
+	return &n
+}
+
+// GetObject returns an object's contents, or the range of them asked for.
+func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen.GetObjectOutput, error) {
+	o, r, err := s.readObject(ctx, in.Bucket, in.Key, in.VersionId, in.ExpectedBucketOwner, in.SSECustomerAlgorithm+in.SSECustomerKey, in.Range, in.PartNumber,
+		readConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch, ifModifiedSince: in.IfModifiedSince, ifUnmodifiedSince: in.IfUnmodifiedSince})
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(archived, o.storageClass) {
+		return nil, gen.NewInvalidObjectStateError("The operation is not valid for the object's storage class")
+	}
+	body, err := s.open(o, r)
+	if err != nil {
+		return nil, err
+	}
+	length := r.length()
+	out := &gen.GetObjectOutput{
+		AcceptRanges: "bytes", Body: body, ContentLength: &length, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
+		LastModified: o.lastModified(), Metadata: o.metadata, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey,
+		StorageClass: storageClassHeader(o.storageClass), TagCount: tagCount(o.tags), WebsiteRedirectLocation: o.headers.WebsiteRedirectLocation,
+		ContentType:        override(in.ResponseContentType, o.contentType),
+		CacheControl:       override(in.ResponseCacheControl, o.headers.CacheControl),
+		ContentDisposition: override(in.ResponseContentDisposition, o.headers.ContentDisposition),
+		ContentEncoding:    override(in.ResponseContentEncoding, o.headers.ContentEncoding),
+		ContentLanguage:    override(in.ResponseContentLanguage, o.headers.ContentLanguage),
+		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
+	}
+	if in.PartNumber != nil {
+		one := int32(1)
+		out.PartsCount = &one
+	}
+	// A checksum covers the whole object, so a range read doesn't report it.
+	if strings.EqualFold(in.ChecksumMode, "ENABLED") && !r.partial {
+		out.ChecksumType = checksumFull
+		setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
+	}
+	return out, nil
+}
+
+// HeadObject reports an object's metadata without its contents.
+func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*gen.HeadObjectOutput, error) {
+	o, r, err := s.readObject(ctx, in.Bucket, in.Key, in.VersionId, in.ExpectedBucketOwner, in.SSECustomerAlgorithm+in.SSECustomerKey, in.Range, in.PartNumber,
+		readConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch, ifModifiedSince: in.IfModifiedSince, ifUnmodifiedSince: in.IfUnmodifiedSince})
+	if err != nil {
+		return nil, err
+	}
+	length := r.length()
+	out := &gen.HeadObjectOutput{
+		AcceptRanges: "bytes", ContentLength: &length, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
+		LastModified: o.lastModified(), Metadata: o.metadata, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey,
+		StorageClass: storageClassHeader(o.storageClass), TagCount: tagCount(o.tags), WebsiteRedirectLocation: o.headers.WebsiteRedirectLocation,
+		ContentType:        override(in.ResponseContentType, o.contentType),
+		CacheControl:       override(in.ResponseCacheControl, o.headers.CacheControl),
+		ContentDisposition: override(in.ResponseContentDisposition, o.headers.ContentDisposition),
+		ContentEncoding:    override(in.ResponseContentEncoding, o.headers.ContentEncoding),
+		ContentLanguage:    override(in.ResponseContentLanguage, o.headers.ContentLanguage),
+		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
+	}
+	if in.PartNumber != nil {
+		one := int32(1)
+		out.PartsCount = &one
+	}
+	if strings.EqualFold(in.ChecksumMode, "ENABLED") && !r.partial {
+		out.ChecksumType = checksumFull
+		setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
+	}
+	return out, nil
+}
+
+// deleteConditions are the conditional headers of a delete.
+type deleteConditions struct {
+	ifMatch  string
+	modified *time.Time
+	size     *int64
+}
+
+func (c deleteConditions) any() bool { return c.ifMatch != "" || c.modified != nil || c.size != nil }
+
+func (c deleteConditions) check(o object, found bool) error {
+	switch {
+	case !c.any():
+		return nil
+	case !found:
+		return noSuchKey(o.key)
+	case c.ifMatch != "" && !etagMatches(c.ifMatch, o.etag):
+		return preconditionFailed("If-Match")
+	case c.modified != nil && !time.UnixMilli(o.modified).Truncate(time.Second).Equal(c.modified.Truncate(time.Second)):
+		return preconditionFailed("x-amz-if-match-last-modified-time")
+	case c.size != nil && *c.size != o.size:
+		return preconditionFailed("x-amz-if-match-size")
+	}
+	return nil
+}
+
+// deleteObject removes the object under a key, if there is one.
+func deleteObject(ctx context.Context, tx *sql.Tx, bucket, key string, c deleteConditions) error {
+	o, found, err := currentObject(ctx, tx, bucket, key)
+	if err != nil {
+		return err
+	}
+	o.key = key
+	if err := c.check(o, found); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion)
+	return err
+}
+
+// DeleteObject deletes an object. Deleting a key that holds nothing succeeds, as on S3.
+func (s *Service) DeleteObject(ctx context.Context, in *gen.DeleteObjectRequest) (*gen.DeleteObjectOutput, error) {
+	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+		return nil, err
+	}
+	if err := checkVersion(in.VersionId); err != nil {
+		return nil, err
+	}
+	c := deleteConditions{ifMatch: in.IfMatch, modified: in.IfMatchLastModifiedTime, size: in.IfMatchSize}
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error { return deleteObject(ctx, tx, in.Bucket, in.Key, c) })
+	if err != nil {
+		return nil, err
+	}
+	return &gen.DeleteObjectOutput{}, nil
+}
+
+const maxDeleteObjects = 1000
+
+// DeleteObjects deletes up to 1000 objects, reporting each one's outcome.
+func (s *Service) DeleteObjects(ctx context.Context, in *gen.DeleteObjectsRequest) (*gen.DeleteObjectsOutput, error) {
+	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+		return nil, err
+	}
+	if len(in.Delete.Objects) == 0 || len(in.Delete.Objects) > maxDeleteObjects {
+		return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
+	}
+	headers := requestHeaders(ctx)
+	hasChecksum := headers.Get("Content-MD5") != "" || in.ChecksumAlgorithm != ""
+	for name := range headers {
+		hasChecksum = hasChecksum || strings.HasPrefix(strings.ToLower(name), "x-amz-checksum-")
+	}
+	if !hasChecksum {
+		return nil, invalidRequest("Missing required header for this request: Content-MD5")
+	}
+	out := &gen.DeleteObjectsOutput{}
+	quiet := in.Delete.Quiet != nil && *in.Delete.Quiet
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		for _, id := range in.Delete.Objects {
+			if err := checkVersion(id.VersionId); err != nil {
+				out.Errors = append(out.Errors, gen.Error{Key: id.Key, VersionId: id.VersionId, Code: "NoSuchVersion", Message: "The specified version does not exist."})
+				continue
+			}
+			c := deleteConditions{ifMatch: id.ETag, modified: id.LastModifiedTime, size: id.Size}
+			err := deleteObject(ctx, tx, in.Bucket, id.Key, c)
+			var e *awserr.Error
+			switch {
+			case errors.As(err, &e):
+				out.Errors = append(out.Errors, gen.Error{Key: id.Key, VersionId: id.VersionId, Code: e.Code(), Message: e.Message})
+			case err != nil:
+				return err
+			case !quiet:
+				out.Deleted = append(out.Deleted, gen.DeletedObject{Key: id.Key, VersionId: id.VersionId})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// parseCopySource reads x-amz-copy-source: a URL-encoded bucket and key, with an
+// optional versionId.
+func parseCopySource(source string) (bucketName, key, version string, err error) {
+	path, query, _ := strings.Cut(source, "?")
+	decoded, decodeErr := url.PathUnescape(strings.TrimPrefix(path, "/"))
+	bucketName, key, _ = strings.Cut(decoded, "/")
+	values, queryErr := url.ParseQuery(query)
+	if decodeErr != nil || queryErr != nil || bucketName == "" || key == "" {
+		return "", "", "", invalidArgument("Invalid copy source object key")
+	}
+	if strings.HasPrefix(bucketName, "arn:") {
+		return "", "", "", awserr.Unsupported("Copying through access points")
+	}
+	return bucketName, key, values.Get("versionId"), nil
+}
+
+// CopyObject copies an object, which needs no copy of its contents, because blobs are
+// immutable and shared.
+func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*gen.CopyObjectOutput, error) {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
+		return nil, err
+	}
+	srcBucket, srcKey, srcVersion, err := parseCopySource(in.CopySource)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.findBucket(ctx, srcBucket, in.ExpectedSourceBucketOwner, true); err != nil {
+		return nil, err
+	}
+	opts := writeOptions{
+		acl: in.ACL, grants: in.GrantFullControl + in.GrantRead + in.GrantReadACP + in.GrantWriteACP, storageClass: in.StorageClass,
+		sse: in.ServerSideEncryption, kmsKey: in.SSEKMSKeyId, sseCustomer: in.SSECustomerAlgorithm + in.SSECustomerKey + in.CopySourceSSECustomerAlgorithm,
+		tagging: in.Tagging, lockMode: in.ObjectLockMode, lockHold: in.ObjectLockLegalHoldStatus, lockUntil: in.ObjectLockRetainUntilDate, metadata: in.Metadata,
+	}
+	conditions := writeConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch}
+	directives := []string{"", "COPY", "REPLACE"}
+	switch {
+	case !slices.Contains(directives, in.MetadataDirective):
+		return nil, invalidArgument("Unknown metadata directive.")
+	case !slices.Contains(directives, in.TaggingDirective):
+		return nil, invalidArgument("Unknown tagging directive.")
+	case in.ChecksumAlgorithm != "" && checksums[strings.ToUpper(in.ChecksumAlgorithm)] == nil:
+		return nil, invalidChecksum("Checksum algorithm provided is unsupported. Please try again with any of the valid types: [CRC32, CRC32C, CRC64NVME, SHA1, SHA256]")
+	}
+	if err := firstError(checkKey(in.Key), checkVersion(srcVersion), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
+		return nil, err
+	}
+	src, found, err := currentObject(ctx, s.db, srcBucket, srcKey)
+	switch {
+	case err != nil:
+		return nil, err
+	case !found:
+		return nil, noSuchKey(srcKey)
+	case slices.Contains(archived, src.storageClass):
+		return nil, gen.NewInvalidObjectStateError("Operation is not valid for the source object's storage class")
+	case src.size > maxCopySize:
+		return nil, invalidRequest("The specified copy source is larger than the maximum allowable size for a copy source: 5368709120")
+	}
+	if err := (readConditions{ifMatch: in.CopySourceIfMatch, ifNoneMatch: in.CopySourceIfNoneMatch, ifModifiedSince: in.CopySourceIfModifiedSince,
+		ifUnmodifiedSince: in.CopySourceIfUnmodifiedSince}).check(src); err != nil {
+		// A copy reports every failed condition as 412, even those a read reports as 304.
+		return nil, preconditionFailed("x-amz-copy-source-If-Match")
+	}
+	dst, err := s.copied(src, in, opts)
+	if err != nil {
+		return nil, err
+	}
+	if dst.bucket == src.bucket && dst.key == src.key && in.MetadataDirective != "REPLACE" && in.StorageClass == "" && in.ServerSideEncryption == "" &&
+		in.WebsiteRedirectLocation == "" && in.ChecksumAlgorithm == "" {
+		return nil, invalidRequest("This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.")
+	}
+	if err := s.save(ctx, dst, conditions); err != nil {
+		return nil, err
+	}
+	result := &gen.CopyObjectResult{ETag: dst.quotedETag(), LastModified: dst.lastModified(), ChecksumType: checksumFull}
+	setChecksum(&result.ChecksumCRC32, &result.ChecksumCRC32C, &result.ChecksumCRC64NVME, &result.ChecksumSHA1, &result.ChecksumSHA256, &result.ChecksumMD5, &result.ChecksumSHA512, dst)
+	return &gen.CopyObjectOutput{CopyObjectResult: result, ServerSideEncryption: dst.sse, SSEKMSKeyId: dst.kmsKey}, nil
+}
+
+// copied builds the destination of a copy: the source's contents, with its settings or the
+// request's, as the directives say.
+func (s *Service) copied(src object, in *gen.CopyObjectRequest, opts writeOptions) (object, error) {
+	dst := src
+	dst.bucket, dst.key, dst.version, dst.modified = in.Bucket, in.Key, nullVersion, s.nowMillis()
+	st := settingsOf(opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
+		ContentEncoding: in.ContentEncoding, ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation})
+	if in.MetadataDirective == "REPLACE" {
+		dst.contentType, dst.headers, dst.metadata = st.contentType, st.headers, st.metadata
+	}
+	// A redirect belongs to the object it was set on, so a copy keeps only one it's given.
+	dst.headers.WebsiteRedirectLocation = in.WebsiteRedirectLocation
+	if in.TaggingDirective == "REPLACE" {
+		dst.tags = st.tags
+	}
+	dst.storageClass, dst.sse, dst.kmsKey, dst.acl = st.storageClass, st.sse, st.kmsKey, st.acl
+	algorithm := strings.ToUpper(in.ChecksumAlgorithm)
+	if algorithm == "" || algorithm == src.checksumAlgorithm {
+		return dst, nil
+	}
+	f, err := s.blobs.Open(src.blob)
+	if err != nil {
+		return dst, err
+	}
+	defer f.Close()
+	h := checksums[algorithm]()
+	if _, err := io.Copy(h, f); err != nil {
+		return dst, err
+	}
+	dst.checksumAlgorithm, dst.checksum = algorithm, encodeSum(h)
+	return dst, nil
+}

@@ -3,6 +3,11 @@
 // Bucket names are global, as on AWS: one account's bucket name can't be used by another,
 // in any region. Each bucket lives in one region, and requests for it through another region
 // are redirected, as AWS does.
+//
+// Object contents live in the kernel's blob store, named by their hash, and the database
+// holds what refers to them. A blob is written before the metadata that names it, so a
+// crash can leave an unreferenced blob but never metadata without its contents. Garbage
+// collection removes unreferenced blobs.
 package s3
 
 import (
@@ -14,19 +19,33 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/restxml"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/s3/api"
 )
 
-// virtualHostSuffix is the host suffix of virtual-hosted-style requests, which name the
-// bucket in the host: photos.s3.nexus.localhost.
-const virtualHostSuffix = ".s3.nexus.localhost"
+const (
+	// virtualHostSuffix is the host suffix of virtual-hosted-style requests, which name the
+	// bucket in the host: photos.s3.nexus.localhost.
+	virtualHostSuffix = ".s3.nexus.localhost"
+
+	// maxObjectSize is the largest object a single PutObject can upload.
+	maxObjectSize = 5 << 30
+
+	gcTimerKind = "s3.collect-blobs"
+	gcEvery     = time.Hour
+	// gcMinAge keeps blobs that are being uploaded, which have no metadata yet.
+	gcMinAge = time.Hour
+)
 
 var migrations = []string{`
 CREATE TABLE buckets (
@@ -40,6 +59,29 @@ CREATE TABLE buckets (
 	tags TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX buckets_by_account ON buckets (account, name);
+`, scheduler.Migration + `
+CREATE TABLE objects (
+	id INTEGER PRIMARY KEY,
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL DEFAULT 'null',
+	blob TEXT NOT NULL,
+	size INTEGER NOT NULL,
+	etag TEXT NOT NULL,
+	modified INTEGER NOT NULL,
+	content_type TEXT NOT NULL,
+	headers TEXT NOT NULL DEFAULT '{}',
+	metadata TEXT NOT NULL DEFAULT '{}',
+	storage_class TEXT NOT NULL,
+	checksum_algorithm TEXT NOT NULL DEFAULT '',
+	checksum TEXT NOT NULL DEFAULT '',
+	sse TEXT NOT NULL DEFAULT 'AES256',
+	kms_key TEXT NOT NULL DEFAULT '',
+	acl TEXT NOT NULL DEFAULT 'private',
+	tags TEXT NOT NULL DEFAULT '[]',
+	UNIQUE (bucket, key, version)
+);
+CREATE INDEX objects_by_blob ON objects (blob);
 `}
 
 //go:embed conformance.json
@@ -54,6 +96,7 @@ type Service struct {
 	gen.Unimplemented
 	db     *sql.DB
 	clock  clock.Clock
+	blobs  *blob.Store
 	router *restxml.Router
 }
 
@@ -81,9 +124,26 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	if err := store.Migrate(ctx, db, migrations); err != nil {
 		return err
 	}
-	s.db, s.clock, s.router = db, k.Clock, restxml.NewRouter(gen.XMLNamespace, gen.Operations(s))
-	return nil
+	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, gen.Operations(s))
+	k.Scheduler.Register(db)
+	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)
+	return store.InTx(ctx, db, func(tx *sql.Tx) error {
+		return scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: gcTimerKind, Key: "all", At: k.Clock.Now().Add(gcEvery), Every: gcEvery})
+	})
 }
+
+// collectBlobs removes object contents nothing refers to any more.
+func (s *Service) collectBlobs(ctx context.Context, _ scheduler.Timer) error {
+	_, err := s.blobs.GC(func(hash string) (bool, error) {
+		var live bool
+		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE blob = ?)`, hash).Scan(&live)
+		return live, err
+	}, gcMinAge)
+	return err
+}
+
+// MaxBodyBytes raises the request size limit to the largest object a single upload can send.
+func (s *Service) MaxBodyBytes() int64 { return maxObjectSize }
 
 // Stop has nothing to release, because the kernel owns the database.
 func (s *Service) Stop(context.Context) error { return nil }
@@ -92,20 +152,95 @@ func (s *Service) Stop(context.Context) error { return nil }
 func (s *Service) Health(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 // ServeHTTP runs a request. A virtual-hosted-style request names its bucket in the host, so
-// it's rewritten to the path style the routes expect.
+// it's rewritten to the path style the routes expect. A request without x-id gets the one
+// its other parameters imply, because some clients only send it when the SDK model has it.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = r.Clone(r.Context())
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	if bucket, ok := strings.CutSuffix(strings.ToLower(host), virtualHostSuffix); ok && bucket != "" {
-		r = r.Clone(r.Context())
 		r.URL.Path = "/" + bucket + r.URL.Path
 		if r.URL.RawPath != "" {
 			r.URL.RawPath = "/" + bucket + r.URL.RawPath
 		}
 	}
-	s.router.ServeHTTP(w, r)
+	if q := r.URL.Query(); q.Get("x-id") == "" {
+		if id := impliedID(r, q); id != "" {
+			q.Set("x-id", id)
+			r.URL.RawQuery = q.Encode()
+		}
+	}
+	// Handlers see only modeled members, so the headers that describe how the body is
+	// encoded, such as x-amz-decoded-content-length, travel in the context.
+	r = r.WithContext(context.WithValue(r.Context(), headersKey{}, r.Header))
+	s.router.ServeHTTP(&partialWriter{ResponseWriter: w}, r)
+}
+
+type headersKey struct{}
+
+// requestHeaders returns the headers of the request being served.
+func requestHeaders(ctx context.Context) http.Header {
+	h, _ := ctx.Value(headersKey{}).(http.Header)
+	if h == nil {
+		return http.Header{}
+	}
+	return h
+}
+
+// impliedID names the operation a request without x-id is for, where operations share a
+// route. S3 tells them apart by their parameters, so this does too.
+func impliedID(r *http.Request, q url.Values) string {
+	parts := strings.SplitN(strings.TrimPrefix(r.URL.EscapedPath(), "/"), "/", 2)
+	hasKey := len(parts) == 2 && parts[1] != ""
+	upload := q.Has("uploadId")
+	copied := r.Header.Get("X-Amz-Copy-Source") != ""
+	switch {
+	case !hasKey && r.Method == http.MethodGet:
+		for _, config := range []struct{ query, name string }{
+			{"analytics", "BucketAnalyticsConfiguration"}, {"intelligent-tiering", "BucketIntelligentTieringConfiguration"},
+			{"inventory", "BucketInventoryConfiguration"}, {"metrics", "BucketMetricsConfiguration"},
+		} {
+			switch {
+			case q.Has(config.query) && q.Has("id"):
+				return "Get" + config.name
+			case q.Has(config.query):
+				return "List" + config.name + "s"
+			}
+		}
+	case !hasKey:
+	case r.Method == http.MethodPut && copied && upload:
+		return "UploadPartCopy"
+	case r.Method == http.MethodPut && upload:
+		return "UploadPart"
+	case r.Method == http.MethodPut && copied:
+		return "CopyObject"
+	case r.Method == http.MethodPut:
+		return "PutObject"
+	case r.Method == http.MethodGet && upload:
+		return "ListParts"
+	case r.Method == http.MethodGet:
+		return "GetObject"
+	case r.Method == http.MethodDelete && upload:
+		return "AbortMultipartUpload"
+	case r.Method == http.MethodDelete:
+		return "DeleteObject"
+	}
+	return ""
+}
+
+// partialWriter sends 206 for a successful response with a Content-Range, which only a
+// ranged read has. The protocol layer knows a single success status per operation.
+type partialWriter struct {
+	http.ResponseWriter
+}
+
+func (p *partialWriter) WriteHeader(status int) {
+	if status == http.StatusOK && p.Header().Get("Content-Range") != "" {
+		status = http.StatusPartialContent
+	}
+	p.ResponseWriter.WriteHeader(status)
 }
 
 func scope(ctx context.Context) (account, region string) {
@@ -140,8 +275,7 @@ func noSuchBucket(name string) *awserr.Error {
 }
 
 type bucket struct {
-	name, account, region, location string
-	created                         int64
+	name, account, region, location, ownership string
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -149,8 +283,8 @@ type bucket struct {
 // unless anyRegion is set, because AWS serves a bucket only from its own region.
 func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, anyRegion bool) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, created FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.created)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}

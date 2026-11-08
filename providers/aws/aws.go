@@ -221,14 +221,27 @@ func (p *Provider) verify(r *http.Request, cred Credential) error {
 }
 
 // checkSignature reads the whole body, because the signature covers it, then puts it back
-// for the service.
+// for the service. S3 bodies can be gigabytes, so they're checked as the service reads
+// them instead: the signature covers the hash the client declared, and the body must
+// match that hash by its end.
 func (p *Provider) checkSignature(r *http.Request, cred Credential, secret string) error {
+	if cred.Service == "s3" {
+		payload, err := s3Payload(r)
+		if err != nil {
+			return err
+		}
+		return verifySignature(r, cred, secret, payload, p.opts.Clock.Now())
+	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		return &awsjson.Error{Type: "RequestEntityTooLarge", Status: http.StatusRequestEntityTooLarge, Message: "The request body couldn't be read"}
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	return verifySignature(r, cred, secret, body, p.opts.Clock.Now())
+	payload, err := checkPayload(r, body)
+	if err != nil {
+		return err
+	}
+	return verifySignature(r, cred, secret, payload, p.opts.Clock.Now())
 }
 
 // WriteError writes err in the protocol of the service the request is for.

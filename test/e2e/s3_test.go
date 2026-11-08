@@ -3,7 +3,9 @@ package e2e
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +134,103 @@ func TestSDKS3Buckets(t *testing.T) {
 	wantAPICode(t, err, "NoSuchBucket")
 	if list, err := east.ListBuckets(ctx, &s3.ListBucketsInput{}); err != nil || len(list.Buckets) != 0 {
 		t.Fatalf("%+v %v", list, err)
+	}
+}
+
+func TestSDKS3Objects(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("photos")}); err != nil {
+		t.Fatal(err)
+	}
+
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/cat.txt"), Body: strings.NewReader("meow meow"),
+		ContentType: aws.String("text/plain"), Metadata: map[string]string{"Color": "black"}, ChecksumAlgorithm: s3types.ChecksumAlgorithmSha256,
+		Tagging: aws.String("kind=cat")})
+	if err != nil || aws.ToString(put.ETag) == "" || aws.ToString(put.ChecksumSHA256) == "" {
+		t.Fatalf("%+v %v", put, err)
+	}
+	// The SDK checks the checksum it asked for against the contents it reads.
+	got, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/cat.txt"), ChecksumMode: s3types.ChecksumModeEnabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(got.Body)
+	if err != nil || string(data) != "meow meow" || aws.ToString(got.ContentType) != "text/plain" || got.Metadata["color"] != "black" ||
+		aws.ToInt32(got.TagCount) != 1 || aws.ToString(got.ChecksumSHA256) != aws.ToString(put.ChecksumSHA256) {
+		t.Fatalf("%q %+v %v", data, got, err)
+	}
+	ranged, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/cat.txt"), Range: aws.String("bytes=5-")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if part, _ := io.ReadAll(ranged.Body); string(part) != "meow" || aws.ToString(ranged.ContentRange) != "bytes 5-8/9" {
+		t.Fatalf("%q %+v", part, ranged)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/cat.txt")})
+	if err != nil || aws.ToInt64(head.ContentLength) != 9 || aws.ToString(head.ETag) != aws.ToString(put.ETag) {
+		t.Fatalf("%+v %v", head, err)
+	}
+	_, err = c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("photos"), Key: aws.String("missing")})
+	var notFound *s3types.NotFound
+	if !errors.As(err, &notFound) {
+		t.Fatalf("err = %v, want NotFound", err)
+	}
+	_, err = c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("missing")})
+	var noKey *s3types.NoSuchKey
+	if !errors.As(err, &noKey) {
+		t.Fatalf("err = %v, want NoSuchKey", err)
+	}
+	_, err = c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/cat.txt"), IfNoneMatch: put.ETag})
+	wantStatus(t, err, http.StatusNotModified)
+
+	copied, err := c.CopyObject(ctx, &s3.CopyObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/kitten.txt"), CopySource: aws.String("photos/albums/cat.txt")})
+	if err != nil || aws.ToString(copied.CopyObjectResult.ETag) != aws.ToString(put.ETag) {
+		t.Fatalf("%+v %v", copied, err)
+	}
+	for _, key := range []string{"a.txt", "b.txt", "albums/dog.txt"} {
+		if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("photos"), Key: aws.String(key), Body: strings.NewReader(key)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var keys []string
+	pages := s3.NewListObjectsV2Paginator(c, &s3.ListObjectsV2Input{Bucket: aws.String("photos"), MaxKeys: aws.Int32(2)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range page.Contents {
+			keys = append(keys, aws.ToString(o.Key))
+		}
+	}
+	if strings.Join(keys, " ") != "a.txt albums/cat.txt albums/dog.txt albums/kitten.txt b.txt" {
+		t.Fatalf("keys %v", keys)
+	}
+	tree, err := c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String("photos"), Delimiter: aws.String("/")})
+	if err != nil || len(tree.Contents) != 2 || len(tree.CommonPrefixes) != 1 || aws.ToString(tree.CommonPrefixes[0].Prefix) != "albums/" {
+		t.Fatalf("%+v %v", tree, err)
+	}
+	v1, err := c.ListObjects(ctx, &s3.ListObjectsInput{Bucket: aws.String("photos"), Prefix: aws.String("albums/")})
+	if err != nil || len(v1.Contents) != 3 || aws.ToString(v1.Contents[0].Owner.ID) == "" {
+		t.Fatalf("%+v %v", v1, err)
+	}
+
+	// A bucket with objects can't be deleted.
+	_, err = c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String("photos")})
+	wantAPICode(t, err, "BucketNotEmpty")
+	deleted, err := c.DeleteObjects(ctx, &s3.DeleteObjectsInput{Bucket: aws.String("photos"), Delete: &s3types.Delete{Objects: []s3types.ObjectIdentifier{
+		{Key: aws.String("a.txt")}, {Key: aws.String("b.txt")}, {Key: aws.String("albums/cat.txt")}, {Key: aws.String("albums/dog.txt")},
+	}}})
+	if err != nil || len(deleted.Deleted) != 4 || len(deleted.Errors) != 0 {
+		t.Fatalf("%+v %v", deleted, err)
+	}
+	if _, err := c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("photos"), Key: aws.String("albums/kitten.txt")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String("photos")}); err != nil {
+		t.Fatal(err)
 	}
 }

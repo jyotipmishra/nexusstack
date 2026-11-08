@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/s3/api"
@@ -28,19 +30,31 @@ var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 type env struct {
 	s     *Service
 	clock *clock.Fake
+	sched *scheduler.Scheduler
 	ctx   context.Context // The default caller, in us-east-1.
+	dir   string
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	m := store.New(t.TempDir(), store.Normal)
+	return startIn(t, t.TempDir())
+}
+
+func startIn(t *testing.T, dir string) *env {
+	t.Helper()
+	m := store.New(dir, store.Normal)
 	t.Cleanup(func() { _ = m.Close() })
 	fake := clock.NewFake(start)
-	s := New()
-	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake}); err != nil {
+	blobs := blob.New(filepath.Join(dir, "blobs"), fake)
+	if err := blobs.Init(); err != nil {
 		t.Fatal(err)
 	}
-	return &env{s: s, clock: fake, ctx: as(account, "us-east-1")}
+	sched := scheduler.New(scheduler.DefaultOptions(fake))
+	s := New()
+	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Blobs: blobs, Scheduler: sched}); err != nil {
+		t.Fatal(err)
+	}
+	return &env{s: s, clock: fake, sched: sched, ctx: as(account, "us-east-1"), dir: dir}
 }
 
 // as returns a context for a caller in an account and region.
@@ -85,7 +99,7 @@ func (e *env) create(t *testing.T, ctx context.Context, name string, cfg *gen.Cr
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.Name != "s3" || d.Operations["CreateBucket"] != kernel.LevelPartial || d.Operations["PutObject"] != kernel.LevelNone {
+	if d.Name != "s3" || d.Operations["CreateBucket"] != kernel.LevelPartial || d.Operations["UploadPart"] != kernel.LevelNone {
 		t.Fatalf("%+v", d)
 	}
 }
@@ -455,4 +469,143 @@ func TestServeHTTP(t *testing.T) {
 	if w.Code != 501 || !strings.Contains(w.Body.String(), "<Code>NotImplemented</Code>") {
 		t.Fatalf("unimplemented: %d %s", w.Code, w.Body)
 	}
+}
+
+func TestImpliedID(t *testing.T) {
+	for _, tc := range []struct {
+		method, target, copySource, want string
+	}{
+		{"PUT", "/b/k", "", "PutObject"},
+		{"PUT", "/b/k", "src/k", "CopyObject"},
+		{"PUT", "/b/k?partNumber=1&uploadId=u", "", "UploadPart"},
+		{"PUT", "/b/k?partNumber=1&uploadId=u", "src/k", "UploadPartCopy"},
+		{"GET", "/b/k", "", "GetObject"},
+		{"GET", "/b/k?uploadId=u", "", "ListParts"},
+		{"DELETE", "/b/k", "", "DeleteObject"},
+		{"DELETE", "/b/k?uploadId=u", "", "AbortMultipartUpload"},
+		{"POST", "/b/k?uploadId=u", "", ""},
+		{"GET", "/b?analytics&id=x", "", "GetBucketAnalyticsConfiguration"},
+		{"GET", "/b?analytics", "", "ListBucketAnalyticsConfigurations"},
+		{"GET", "/b?intelligent-tiering", "", "ListBucketIntelligentTieringConfigurations"},
+		{"GET", "/b?inventory&id=x", "", "GetBucketInventoryConfiguration"},
+		{"GET", "/b?metrics", "", "ListBucketMetricsConfigurations"},
+		{"GET", "/b", "", ""},
+		{"GET", "/b/", "", ""},
+		{"PUT", "/b", "", ""},
+		{"GET", "/", "", ""},
+	} {
+		r := httptest.NewRequest(tc.method, tc.target, nil)
+		if tc.copySource != "" {
+			r.Header.Set("X-Amz-Copy-Source", tc.copySource)
+		}
+		if got := impliedID(r, r.URL.Query()); got != tc.want {
+			t.Errorf("%s %s: %q, want %q", tc.method, tc.target, got, tc.want)
+		}
+	}
+}
+
+func TestServeObjects(t *testing.T) {
+	e := newEnv(t)
+	e.create(t, e.ctx, "photos", nil)
+	if e.s.MaxBodyBytes() != 5<<30 {
+		t.Fatal(e.s.MaxBodyBytes())
+	}
+	// Without x-id, a copy is told from an upload by its source header.
+	w := serve(e, httptest.NewRequest("PUT", "/photos/cat", strings.NewReader("meow")))
+	if w.Code != 200 || w.Header().Get("ETag") != `"`+md5Hex("meow")+`"` {
+		t.Fatalf("put: %d %s", w.Code, w.Body)
+	}
+	r := httptest.NewRequest("PUT", "/photos/copy", nil)
+	r.Header.Set("X-Amz-Copy-Source", "photos/cat")
+	if w = serve(e, r); w.Code != 200 || !strings.Contains(w.Body.String(), "<CopyObjectResult") {
+		t.Fatalf("copy: %d %s", w.Code, w.Body)
+	}
+	// A ranged read is 206 Partial Content.
+	r = httptest.NewRequest("GET", "/photos/cat", nil)
+	r.Header.Set("Range", "bytes=1-2")
+	if w = serve(e, r); w.Code != 206 || w.Body.String() != "eo" || w.Header().Get("Content-Range") != "bytes 1-2/4" {
+		t.Fatalf("range: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	r = httptest.NewRequest("GET", "/cat", nil)
+	r.Host = "photos.s3.nexus.localhost"
+	if w = serve(e, r); w.Code != 200 || w.Body.String() != "meow" || w.Header().Get("Content-Type") != "binary/octet-stream" {
+		t.Fatalf("get: %d %q %v", w.Code, w.Body, w.Header())
+	}
+	// An escaped key keeps its escapes through the virtual host rewrite.
+	r = httptest.NewRequest("PUT", "/a%2Fb", strings.NewReader("x"))
+	r.Host = "photos.s3.nexus.localhost"
+	if w = serve(e, r); w.Code != 200 {
+		t.Fatalf("escaped put: %d %s", w.Code, w.Body)
+	}
+	if out, err := e.s.HeadObject(e.ctx, &gen.HeadObjectRequest{Bucket: "photos", Key: "a/b"}); err != nil || *out.ContentLength != 1 {
+		t.Fatalf("%+v %v", out, err)
+	}
+	r = httptest.NewRequest("GET", "/photos/cat", nil)
+	r.Header.Set("If-None-Match", `"`+md5Hex("meow")+`"`)
+	if w = serve(e, r); w.Code != 304 {
+		t.Fatalf("not modified: %d", w.Code)
+	}
+	r = httptest.NewRequest("POST", "/photos?delete", strings.NewReader(`<Delete><Object><Key>cat</Key></Object><Object><Key>copy</Key></Object></Delete>`))
+	r.Header.Set("Content-MD5", "x")
+	if w = serve(e, r); w.Code != 200 || strings.Count(w.Body.String(), "<Deleted>") != 2 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	w = serve(e, httptest.NewRequest("GET", "/photos?list-type=2&delimiter=/", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "<CommonPrefixes><Prefix>a/</Prefix></CommonPrefixes>") || !strings.Contains(w.Body.String(), "<KeyCount>1</KeyCount>") {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestUpgrade(t *testing.T) {
+	// A data directory from the first release, which had buckets but no objects.
+	dir := t.TempDir()
+	m := store.New(dir, store.Normal)
+	db, err := m.Open("s3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(context.Background(), db, migrations[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO buckets (name, account, region, location, created, ownership, acl) VALUES ('old', ?, 'us-east-1', '', 0, 'BucketOwnerEnforced', 'private')`, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e := startIn(t, dir)
+	e.put(t, e.ctx, "old", "k", "survived")
+	if _, data := e.get(t, &gen.GetObjectRequest{Bucket: "old", Key: "k"}); data != "survived" {
+		t.Fatal(data)
+	}
+}
+
+func TestObjectDatabaseFailuresAreReported(t *testing.T) {
+	e := newEnv(t)
+	e.create(t, e.ctx, "photos", nil)
+	e.put(t, e.ctx, "photos", "k", "x")
+	e.sabotage(t, `CREATE TRIGGER no_object_insert BEFORE INSERT ON objects BEGIN SELECT RAISE(ABORT, 'broken'); END;
+		CREATE TRIGGER no_object_delete BEFORE DELETE ON objects BEGIN SELECT RAISE(ABORT, 'broken'); END;`)
+	_, err := e.s.PutObject(e.ctx, &gen.PutObjectRequest{Bucket: "photos", Key: "new", Body: body("x")})
+	wantInternal(t, err)
+	_, err = e.s.DeleteObject(e.ctx, &gen.DeleteObjectRequest{Bucket: "photos", Key: "k"})
+	wantInternal(t, err)
+
+	// Unreadable rows.
+	e.sabotage(t, `DROP TRIGGER no_object_insert; UPDATE objects SET metadata = 'not json'`)
+	_, err = e.s.GetObject(e.ctx, &gen.GetObjectRequest{Bucket: "photos", Key: "k"})
+	wantInternal(t, err)
+	_, err = e.s.PutObject(e.ctx, &gen.PutObjectRequest{Bucket: "photos", Key: "k", Body: body("x")})
+	wantInternal(t, err)
+	_, err = e.s.DeleteObject(e.ctx, &gen.DeleteObjectRequest{Bucket: "photos", Key: "k"})
+	wantInternal(t, err)
+	_, err = e.s.CopyObject(e.ctx, &gen.CopyObjectRequest{Bucket: "photos", Key: "new", CopySource: "photos/k"})
+	wantInternal(t, err)
+
+	e.sabotage(t, `DROP TABLE objects`)
+	_, err = e.s.DeleteBucket(e.ctx, &gen.DeleteBucketRequest{Bucket: "photos"})
+	wantInternal(t, err)
+	e.sabotage(t, `ALTER TABLE buckets RENAME TO gone`)
+	_, err = e.s.PutObject(e.ctx, &gen.PutObjectRequest{Bucket: "photos", Key: "k", Body: body("x")})
+	wantInternal(t, err)
 }

@@ -42,8 +42,8 @@ for (const colorScheme of ["light", "dark"] as const) {
           await page.goto(`/${hrefFor(route.id)}`);
           await expect(page.getByRole("heading", { level: 1, name: route.label })).toBeVisible();
           await settled(page);
-          // The instance runs SQS, DynamoDB, STS and IAM, so the S3 and Lambda screens say they aren't built.
-          const notBuilt = route.service !== undefined && !["sqs", "dynamodb"].includes(route.service);
+          // The instance runs SQS, DynamoDB, S3, STS and IAM, so only the Lambda screen says it isn't built.
+          const notBuilt = route.service !== undefined && !["sqs", "dynamodb", "s3"].includes(route.service);
           await expect(page.getByText(notBuilt ? "Not built yet." : "Not available yet.", { exact: true }).first()).toBeVisible();
           await expect(page.getByText("Region and account not available yet")).toBeVisible();
           if (route.id === "overview") await expect(page.getByRole("region", { name: "Server" }).getByText("Responding")).toBeVisible();
@@ -97,14 +97,17 @@ test("shows the real instance's health, readiness and coverage", async ({ page, 
 
   const table = page.getByRole("table", { name: "API coverage by service" });
   for (const service of real.services) {
-    const row = table.getByRole("row").filter({ hasText: service.name });
+    // Matched by the exact name, because "dynamodb" is also part of "dynamodbstreams".
+    const row = table.getByRole("row").filter({ has: page.getByRole("cell", { name: service.name, exact: true }) });
     const counts = ["full", "partial", "stub", "none"].map((l) => String(service.operations[l] ?? 0));
     await expect(row.getByRole("cell")).toHaveText([service.name, "Running", ...counts]);
   }
   // Every service the dashboard has a screen for, but the instance doesn't run, is marked as not built.
   const nav = page.getByRole("navigation", { name: "Main" });
   for (const route of routes.filter((r) => r.service !== undefined && !real.services.some((s) => s.name === r.service))) {
-    await expect(table.getByRole("row").filter({ hasText: route.service! })).toContainText("Not built yet");
+    await expect(table.getByRole("row").filter({ has: page.getByRole("cell", { name: route.service!, exact: true }) })).toContainText(
+      "Not built yet",
+    );
     // Chromium separates the label and the hidden text with a space, as screen readers do.
     await expect(nav.getByRole("link", { name: new RegExp(`^${route.label} ?, not built yet$`) })).toBeVisible();
   }

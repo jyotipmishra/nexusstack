@@ -187,7 +187,20 @@ func (s *Service) DeleteBucket(ctx context.Context, in *gen.DeleteBucketRequest)
 	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
 		return nil, err
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM buckets WHERE name = ?`, in.Bucket); err != nil {
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var empty bool
+		if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS (SELECT 1 FROM objects WHERE bucket = ?)`, in.Bucket).Scan(&empty); err != nil {
+			return err
+		}
+		if !empty {
+			e := s3Error("BucketNotEmpty", http.StatusConflict, "The bucket you tried to delete is not empty")
+			e.Fields = map[string]any{"BucketName": in.Bucket}
+			return e
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM buckets WHERE name = ?`, in.Bucket)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &gen.Unit{}, nil

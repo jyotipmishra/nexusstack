@@ -25,7 +25,7 @@ func (f *fakeService) Stop(context.Context) error                 { return nil }
 func (f *fakeService) Health(context.Context) error               { return nil }
 
 type fakeProvider struct {
-	svc     *fakeService
+	svc     kernel.Service
 	authErr error
 }
 
@@ -161,5 +161,28 @@ func TestBodyLimitIsEnforced(t *testing.T) {
 	h.ServeHTTP(httptest.NewRecorder(), request("localhost", "", true, "too long"))
 	if readErr == nil {
 		t.Fatal("expected the oversized body to fail")
+	}
+}
+
+// largeBodies accepts bodies up to its own limit, as S3 does for uploads.
+type largeBodies struct {
+	*fakeService
+	limit int64
+}
+
+func (l largeBodies) MaxBodyBytes() int64 { return l.limit }
+
+func TestServiceCanRaiseTheBodyLimit(t *testing.T) {
+	var body []byte
+	var readErr error
+	svc := largeBodies{fakeService: &fakeService{serve: func(_ http.ResponseWriter, r *http.Request) { body, readErr = io.ReadAll(r.Body) }}, limit: 8}
+	h := New([]kernel.Provider{&fakeProvider{svc: svc}}, 4)
+	h.ServeHTTP(httptest.NewRecorder(), request("localhost", "", true, "12345678"))
+	if readErr != nil || string(body) != "12345678" {
+		t.Fatalf("%q %v", body, readErr)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), request("localhost", "", true, "123456789"))
+	if readErr == nil {
+		t.Fatal("the service's own limit wasn't enforced")
 	}
 }

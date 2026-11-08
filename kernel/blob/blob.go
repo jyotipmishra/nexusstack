@@ -125,8 +125,15 @@ func (s *Store) Put(r io.Reader) (Ref, error) {
 	return ref, nil
 }
 
-// Open returns stored content for reading. The result supports seeking, for range requests.
-func (s *Store) Open(hash string) (io.ReadSeekCloser, error) {
+// File is stored content, open for reading. It supports seeking and reading at an offset,
+// for range requests.
+type File interface {
+	io.ReadSeekCloser
+	io.ReaderAt
+}
+
+// Open returns stored content for reading.
+func (s *Store) Open(hash string) (File, error) {
 	if !validHash.MatchString(hash) {
 		return nil, ErrInvalid
 	}

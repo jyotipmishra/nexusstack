@@ -1,34 +1,139 @@
 {
   "operations": {
+    "CopyObject": {
+      "level": "partial",
+      "gaps": "Copies are instant and share the source's stored contents. Customer-provided keys and copies through access points aren't supported yet. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestCopyObject"
+      ]
+    },
     "CreateBucket": {
       "level": "partial",
       "gaps": "Grant headers, Object Lock, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept, but Block Public Access isn't applied, because access isn't checked locally yet.",
-      "sdkTests": ["TestSDKS3Buckets"],
-      "errorTests": ["TestCreateBucketValidation"]
+      "sdkTests": [
+        "TestSDKS3Buckets"
+      ],
+      "errorTests": [
+        "TestCreateBucketValidation"
+      ]
     },
     "DeleteBucket": {
       "level": "partial",
-      "gaps": "Objects aren't supported yet, so every bucket is empty and can be deleted.",
-      "sdkTests": ["TestSDKS3Buckets"],
-      "errorTests": ["TestBucketAccess"]
+      "gaps": "Only the owner can delete a bucket, because bucket policies aren't supported yet.",
+      "sdkTests": [
+        "TestSDKS3Buckets"
+      ],
+      "errorTests": [
+        "TestBucketAccess",
+        "TestBucketNotEmpty"
+      ]
+    },
+    "DeleteObject": {
+      "level": "partial",
+      "gaps": "Delete markers come with versioning. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestDeleteObject"
+      ]
+    },
+    "DeleteObjects": {
+      "level": "partial",
+      "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestDeleteObjects"
+      ]
     },
     "GetBucketLocation": {
       "level": "partial",
       "gaps": "Only the owner can read it, because bucket policies aren't supported yet.",
-      "sdkTests": ["TestSDKS3Buckets"],
-      "errorTests": ["TestBucketAccess"]
+      "sdkTests": [
+        "TestSDKS3Buckets"
+      ],
+      "errorTests": [
+        "TestBucketAccess"
+      ]
+    },
+    "GetObject": {
+      "level": "partial",
+      "gaps": "Archived objects can't be restored yet, so they can't be read. Multipart objects don't exist yet, so every object has one part. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestReadErrors",
+        "TestRanges"
+      ]
     },
     "HeadBucket": {
       "level": "partial",
       "gaps": "Only the owner can use a bucket, because bucket policies and ACLs aren't evaluated yet.",
-      "sdkTests": ["TestSDKS3Buckets"],
-      "errorTests": ["TestBucketAccess"]
+      "sdkTests": [
+        "TestSDKS3Buckets"
+      ],
+      "errorTests": [
+        "TestBucketAccess"
+      ]
+    },
+    "HeadObject": {
+      "level": "partial",
+      "gaps": "Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestReadErrors",
+        "TestReadConditions"
+      ]
     },
     "ListBuckets": {
       "level": "partial",
       "gaps": "Not yet compared with real AWS.",
-      "sdkTests": ["TestSDKS3Buckets"],
-      "errorTests": ["TestListBuckets"]
+      "sdkTests": [
+        "TestSDKS3Buckets"
+      ],
+      "errorTests": [
+        "TestListBuckets"
+      ]
+    },
+    "ListObjects": {
+      "level": "partial",
+      "gaps": "Optional object attributes aren't reported. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestListObjects"
+      ]
+    },
+    "ListObjectsV2": {
+      "level": "partial",
+      "gaps": "Optional object attributes aren't reported. Continuation tokens are the last key returned, encoded. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestListObjectsV2"
+      ]
+    },
+    "PutObject": {
+      "level": "partial",
+      "gaps": "Encryption settings are kept and reported, but contents are stored unencrypted. Customer-provided keys, grant headers, Object Lock and appends aren't supported yet. Signed aws-chunked uploads are accepted, but their chunk signatures aren't checked. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Objects"
+      ],
+      "errorTests": [
+        "TestPutObjectValidation",
+        "TestPutObjectChecksums",
+        "TestChunkedUploads"
+      ]
     }
   }
 }

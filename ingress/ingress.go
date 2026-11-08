@@ -38,6 +38,12 @@ func OriginAllowed(origin string) bool {
 	return err == nil && HostAllowed(u.Host)
 }
 
+// BodyLimiter is implemented by a service that accepts larger request bodies than the
+// default, such as S3, whose single uploads go up to 5 GiB.
+type BodyLimiter interface {
+	MaxBodyBytes() int64
+}
+
 // Handler routes requests to the provider and service they belong to.
 type Handler struct {
 	providers []kernel.Provider
@@ -54,9 +60,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "NexusStack refused this request: the Host or Origin isn't allowed.", http.StatusForbidden)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, h.maxBody)
 	for _, p := range h.providers {
 		if svc, ok := p.Match(r); ok {
+			limit := h.maxBody
+			if l, ok := svc.(BodyLimiter); ok {
+				limit = l.MaxBodyBytes()
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 			dispatch(p, svc, w, r)
 			return
 		}

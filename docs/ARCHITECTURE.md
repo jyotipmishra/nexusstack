@@ -30,8 +30,8 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | DynamoDB Streams | All 4 operations at `partial`: ListStreams, DescribeStream, GetShardIterator and GetRecords. Reads the changes DynamoDB records, kept for 24 hours. Each stream has one shard |
 | AWS Query protocol | Built: form-encoded requests and XML responses, as STS and IAM use, including maps, binary data and unions |
 | AWS REST-XML protocol | Built, as S3 uses: routing by method, path and query, with `x-id` telling apart operations that share a route; streaming bodies; S3-style XML errors with request IDs |
-| S3 | 5 of 112 operations at `partial`: CreateBucket, DeleteBucket, HeadBucket, ListBuckets and GetBucketLocation. Bucket names are global across accounts and each bucket lives in one region; requests through another region are redirected. Path-style and virtual-hosted-style (`<bucket>.s3.nexus.localhost`) addressing both work. No objects yet |
-| AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. Presigned URLs and streaming signatures aren't supported yet |
+| S3 | 13 of 112 operations at `partial`: buckets (create, delete, head, list, location) and objects (put, get, head, copy, delete, batch delete, and both list versions). Bucket names are global across accounts and each bucket lives in one region; requests through another region are redirected. Objects support ranges, conditional reads and writes, response overrides, user metadata, tags, storage classes, and every checksum the standard library offers, with CRC64NVME added when none is sent, as S3 does. aws-chunked uploads with trailing checksums work. Path-style and virtual-hosted-style (`<bucket>.s3.nexus.localhost`) addressing both work. Uploads go up to 5 GiB. No versioning or multipart uploads yet |
+| AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. S3 bodies are checked against their declared hash as they stream, so large uploads aren't held in memory. Presigned URLs, and signed aws-chunked uploads when signatures are checked, aren't supported yet |
 | Local CA and TLS | Built. `NEXUS_TLS=on` serves cloud APIs over HTTPS and HTTP/2, using a per-install CA limited to local names. It's off by default |
 | Fake second provider (`testcloud`) | Built, and runs through the real server |
 | Docker image and Core mode Compose file | Built and tested locally |
@@ -41,7 +41,7 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Event bus and outbox | Built, and running in the server. Only `testcloud` publishes events so far, because no AWS service needs them yet |
 | Supervisor | Built, and it runs the event bus. Readiness reports a task that keeps failing. It covers background tasks only: a service whose requests keep panicking isn't marked degraded yet |
 | Scheduler | Built, and it runs in the server. SQS uses it to remove expired messages |
-| Blob store | Built, and available to services. Nothing uses it until S3 arrives in M1. Unreferenced blobs are removed only when a caller runs its garbage collection, which nothing does yet |
+| Blob store | Built. S3 keeps object contents in it, so a copy shares its source's contents, and collects unreferenced blobs every hour |
 | `nexus-dev` and feature gates | Built, and run in CI. See [what the gates check](TESTING.md#6-adding-a-new-feature) and the generated [coverage table](COVERAGE.md) |
 | Performance floors | Built, and run in CI. They catch large regressions only, because CI machines vary |
 | **Not started in M0** | Container driver, snapshots, telemetry, the CLI's other commands |
