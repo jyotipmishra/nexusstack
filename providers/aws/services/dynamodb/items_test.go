@@ -1,9 +1,11 @@
 package dynamodb
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 )
 
@@ -93,7 +95,7 @@ func TestPutItemValidation(t *testing.T) {
 		{`{"TableName":"tbl","Item":{},"Expected":{}}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","Item":{},"ConditionalOperator":"AND"}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","Item":{},"ReturnValues":"ALL_NEW"}`, validationError, "Return values set to invalid value"},
-		{`{"TableName":"tbl","Item":{},"ReturnValuesOnConditionCheckFailure":"ALL_OLD"}`, notImplemented, "ReturnValuesOnConditionCheckFailure"},
+		{`{"TableName":"tbl","Item":{},"ReturnValuesOnConditionCheckFailure":"SOME"}`, validationError, "returnValuesOnConditionCheckFailure"},
 		{`{"TableName":"tbl","Item":{},"ReturnConsumedCapacity":"SOME"}`, validationError, "returnConsumedCapacity"},
 		{`{"TableName":"missing","Item":{}}`, "ResourceNotFoundException", "not found"},
 		{`{"TableName":"tbl","Item":{},"ExpressionAttributeValues":{":v":{"S":"x"}}}`, validationError, "ExpressionAttributeValues can only be specified when using expressions"},
@@ -150,6 +152,40 @@ func TestConditionalWrites(t *testing.T) {
 	out, err = e.s.DeleteItem(e.ctx, decode[gen.DeleteItemInput](t, `{"TableName":"tbl","Key":{"pk":{"S":"a"}},"ReturnValues":"ALL_OLD"}`))
 	if err != nil || encode(t, out) != `{}` {
 		t.Fatalf("second DeleteItem = %s, %v", encode(t, out), err)
+	}
+}
+
+func TestFailedConditionCanReturnTheItem(t *testing.T) {
+	e := newEnv(t)
+	e.createTable(t, "tbl", "S", "")
+	e.put(t, "tbl", `{"pk":{"S":"a"},"v":{"N":"1"}}`)
+	for _, call := range []func(onFailure string) error{
+		func(onFailure string) error {
+			_, err := e.s.PutItem(e.ctx, decode[gen.PutItemInput](t, `{"TableName":"tbl","Item":{"pk":{"S":"a"}},"ConditionExpression":"attribute_not_exists(pk)","ReturnValuesOnConditionCheckFailure":"`+onFailure+`"}`))
+			return err
+		},
+		func(onFailure string) error {
+			_, err := e.s.UpdateItem(e.ctx, decode[gen.UpdateItemInput](t, `{"TableName":"tbl","Key":{"pk":{"S":"a"}},"ConditionExpression":"attribute_not_exists(pk)","ReturnValuesOnConditionCheckFailure":"`+onFailure+`"}`))
+			return err
+		},
+		func(onFailure string) error {
+			_, err := e.s.DeleteItem(e.ctx, decode[gen.DeleteItemInput](t, `{"TableName":"tbl","Key":{"pk":{"S":"a"}},"ConditionExpression":"attribute_not_exists(pk)","ReturnValuesOnConditionCheckFailure":"`+onFailure+`"}`))
+			return err
+		},
+	} {
+		var e1, e2 *awserr.Error
+		if !errors.As(call("ALL_OLD"), &e1) || encode(t, e1.Fields) != `{"Item":{"pk":{"S":"a"},"v":{"N":"1"}}}` {
+			t.Errorf("ALL_OLD: %+v", e1)
+		}
+		if !errors.As(call("NONE"), &e2) || e2.Fields != nil {
+			t.Errorf("NONE: %+v", e2)
+		}
+	}
+	// With no item there's nothing to return.
+	_, err := e.s.UpdateItem(e.ctx, decode[gen.UpdateItemInput](t, `{"TableName":"tbl","Key":{"pk":{"S":"b"}},"ConditionExpression":"attribute_exists(pk)","ReturnValuesOnConditionCheckFailure":"ALL_OLD"}`))
+	var e3 *awserr.Error
+	if !errors.As(err, &e3) || !strings.HasSuffix(e3.Type, "ConditionalCheckFailedException") || e3.Fields != nil {
+		t.Errorf("missing item: %+v", err)
 	}
 }
 

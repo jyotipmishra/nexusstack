@@ -266,3 +266,115 @@ func TestSDKDynamoDBValidationErrors(t *testing.T) {
 		t.Fatalf("missing table: %v", err)
 	}
 }
+
+func TestSDKDynamoDBIndexes(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	for i, status := range []string{"open", "shipped", "open"} {
+		_, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: map[string]ddbtypes.AttributeValue{
+			"customer": s(fmt.Sprintf("c%d", i)), "order": n("1"), "status": s(status), "total": n(fmt.Sprint(10 * (i + 1))),
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Adding an index to a table with items fills it from them.
+	_, err := c.UpdateTable(ctx, &dynamodb.UpdateTableInput{
+		TableName:            aws.String("orders"),
+		AttributeDefinitions: []ddbtypes.AttributeDefinition{{AttributeName: aws.String("status"), AttributeType: ddbtypes.ScalarAttributeTypeS}},
+		GlobalSecondaryIndexUpdates: []ddbtypes.GlobalSecondaryIndexUpdate{{Create: &ddbtypes.CreateGlobalSecondaryIndexAction{
+			IndexName:  aws.String("byStatus"),
+			KeySchema:  []ddbtypes.KeySchemaElement{{AttributeName: aws.String("status"), KeyType: ddbtypes.KeyTypeHash}},
+			Projection: &ddbtypes.Projection{ProjectionType: ddbtypes.ProjectionTypeKeysOnly},
+		}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := c.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: aws.String("orders")})
+	if err != nil || len(desc.Table.GlobalSecondaryIndexes) != 1 || desc.Table.GlobalSecondaryIndexes[0].IndexStatus != ddbtypes.IndexStatusActive {
+		t.Fatalf("DescribeTable = %+v, %v", desc, err)
+	}
+	out, err := c.Query(ctx, &dynamodb.QueryInput{
+		TableName:                 aws.String("orders"),
+		IndexName:                 aws.String("byStatus"),
+		KeyConditionExpression:    aws.String("#s = :open"),
+		ExpressionAttributeNames:  map[string]string{"#s": "status"},
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":open": s("open")},
+	})
+	if err != nil || out.Count != 2 {
+		t.Fatalf("Query on the index = %+v, %v", out, err)
+	}
+	for _, item := range out.Items {
+		if _, ok := item["total"]; ok || len(item) != 3 {
+			t.Errorf("KEYS_ONLY item = %v", item)
+		}
+	}
+	_, err = c.Query(ctx, &dynamodb.QueryInput{
+		TableName: aws.String("orders"), IndexName: aws.String("byStatus"), ConsistentRead: aws.Bool(true),
+		KeyConditionExpression: aws.String("#s = :open"), ExpressionAttributeNames: map[string]string{"#s": "status"},
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":open": s("open")},
+	})
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "ValidationException" {
+		t.Fatalf("consistent read on a global index: %v", err)
+	}
+}
+
+func TestSDKDynamoDBBatchesAndTransactions(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	order := func(customer, number string) map[string]ddbtypes.AttributeValue {
+		return map[string]ddbtypes.AttributeValue{"customer": s(customer), "order": n(number)}
+	}
+	_, err := c.BatchWriteItem(ctx, &dynamodb.BatchWriteItemInput{RequestItems: map[string][]ddbtypes.WriteRequest{"orders": {
+		{PutRequest: &ddbtypes.PutRequest{Item: order("c1", "1")}},
+		{PutRequest: &ddbtypes.PutRequest{Item: order("c1", "2")}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{RequestItems: map[string]ddbtypes.KeysAndAttributes{
+		"orders": {Keys: []map[string]ddbtypes.AttributeValue{order("c1", "1"), order("c1", "2"), order("c1", "3")}},
+	}})
+	if err != nil || len(got.Responses["orders"]) != 2 || len(got.UnprocessedKeys) != 0 {
+		t.Fatalf("BatchGetItem = %+v, %v", got, err)
+	}
+
+	// A failed condition cancels the whole transaction, and the SDK decodes each item's reason.
+	_, err = c.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{TransactItems: []ddbtypes.TransactWriteItem{
+		{Put: &ddbtypes.Put{TableName: aws.String("orders"), Item: order("c2", "1")}},
+		{ConditionCheck: &ddbtypes.ConditionCheck{TableName: aws.String("orders"), Key: order("c1", "1"),
+			ConditionExpression: aws.String("attribute_not_exists(customer)"), ReturnValuesOnConditionCheckFailure: ddbtypes.ReturnValuesOnConditionCheckFailureAllOld}},
+	}})
+	var cancelled *ddbtypes.TransactionCanceledException
+	if !errors.As(err, &cancelled) || len(cancelled.CancellationReasons) != 2 ||
+		*cancelled.CancellationReasons[0].Code != "None" || *cancelled.CancellationReasons[1].Code != "ConditionalCheckFailed" ||
+		cancelled.CancellationReasons[1].Item["order"].(*ddbtypes.AttributeValueMemberN).Value != "1" {
+		t.Fatalf("TransactWriteItems = %v", err)
+	}
+	_, err = c.TransactWriteItems(ctx, &dynamodb.TransactWriteItemsInput{ClientRequestToken: aws.String("t1"), TransactItems: []ddbtypes.TransactWriteItem{
+		{Put: &ddbtypes.Put{TableName: aws.String("orders"), Item: order("c2", "1")}},
+		{Delete: &ddbtypes.Delete{TableName: aws.String("orders"), Key: order("c1", "2")}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := c.TransactGetItems(ctx, &dynamodb.TransactGetItemsInput{TransactItems: []ddbtypes.TransactGetItem{
+		{Get: &ddbtypes.Get{TableName: aws.String("orders"), Key: order("c2", "1")}},
+		{Get: &ddbtypes.Get{TableName: aws.String("orders"), Key: order("c1", "2")}},
+	}})
+	if err != nil || len(read.Responses) != 2 || read.Responses[0].Item == nil || read.Responses[1].Item != nil {
+		t.Fatalf("TransactGetItems = %+v, %v", read, err)
+	}
+
+	// A failed condition on a single write can return the item too.
+	_, err = c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: order("c2", "1"),
+		ConditionExpression: aws.String("attribute_not_exists(customer)"), ReturnValuesOnConditionCheckFailure: ddbtypes.ReturnValuesOnConditionCheckFailureAllOld})
+	var failed *ddbtypes.ConditionalCheckFailedException
+	if !errors.As(err, &failed) || failed.Item["customer"].(*ddbtypes.AttributeValueMemberS).Value != "c2" {
+		t.Fatalf("PutItem = %v", err)
+	}
+}

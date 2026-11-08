@@ -13,6 +13,9 @@ type Error struct {
 	QueryCode string // Legacy code some clients map errors from. May be empty.
 	Status    int
 	Message   string
+	// Fields are the error shape's other members, such as a cancelled transaction's
+	// CancellationReasons. JSON protocols send them beside the message.
+	Fields map[string]any
 }
 
 func (e *Error) Error() string { return e.Type + ": " + e.Message }

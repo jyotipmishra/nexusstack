@@ -100,7 +100,12 @@ func WriteError(w http.ResponseWriter, err error) {
 		}
 		w.Header().Set("x-amzn-query-error", e.QueryCode+";"+fault)
 	}
-	writeJSON(w, e.Status, map[string]string{"__type": e.Type, "message": e.Message})
+	body := map[string]any{}
+	for k, v := range e.Fields {
+		body[k] = v
+	}
+	body["__type"], body["message"] = e.Type, e.Message
+	writeJSON(w, e.Status, body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

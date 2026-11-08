@@ -17,6 +17,7 @@ import (
 	"hash/crc32"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
@@ -64,6 +65,29 @@ CREATE TABLE items (
 	item TEXT NOT NULL,
 	PRIMARY KEY (table_id, hk, rk)
 ) WITHOUT ROWID;
+`, `
+ALTER TABLE tables ADD COLUMN indexes TEXT NOT NULL DEFAULT '[]';
+CREATE TABLE index_items (
+	table_id INTEGER NOT NULL REFERENCES tables (id) ON DELETE CASCADE,
+	idx TEXT NOT NULL,
+	hk BLOB NOT NULL,
+	rk BLOB NOT NULL,
+	thk BLOB NOT NULL,
+	trk BLOB NOT NULL,
+	segment INTEGER NOT NULL,
+	PRIMARY KEY (table_id, idx, hk, rk, thk, trk)
+) WITHOUT ROWID;
+CREATE INDEX index_items_by_item ON index_items (table_id, thk, trk);
+`, `
+CREATE TABLE transaction_tokens (
+	account TEXT NOT NULL,
+	region TEXT NOT NULL,
+	token TEXT NOT NULL,
+	request TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY (account, region, token)
+) WITHOUT ROWID;
+CREATE INDEX transaction_tokens_by_age ON transaction_tokens (created_at);
 `}
 
 //go:embed conformance.json
@@ -169,6 +193,7 @@ type table struct {
 	deletionProtection bool
 	created            int64
 	account, region    string
+	indexes            []index
 }
 
 func (t table) arn() string {
@@ -186,14 +211,16 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTable(row scanner) (table, error) {
 	var t table
+	var indexes string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes)
+	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote it.
 	return t, err
 }
 
@@ -212,51 +239,6 @@ func lookup(ctx context.Context, q querier, name string) (table, error) {
 		return table{}, notFound(name)
 	}
 	return t, err
-}
-
-// checkKeySchema validates a table's key schema against its attribute definitions.
-func checkKeySchema(schema []gen.KeySchemaElement, defs []gen.AttributeDefinition) (hash, rng key, err error) {
-	types := map[string]string{}
-	for _, d := range defs {
-		switch {
-		case d.AttributeType != attr.S && d.AttributeType != attr.N && d.AttributeType != attr.B:
-			return key{}, key{}, validation("1 validation error detected: Value '%s' at 'attributeDefinitions.member.attributeType' failed to satisfy constraint: Member must satisfy enum value set: [B, N, S]", d.AttributeType)
-		case types[d.AttributeName] != "":
-			return key{}, key{}, validation("Cannot have two attributes with the same name")
-		}
-		types[d.AttributeName] = d.AttributeType
-	}
-	switch {
-	case len(schema) == 0 || len(schema) > 2:
-		return key{}, key{}, validation("1 validation error detected: Value at 'keySchema' failed to satisfy constraint: Member must have length less than or equal to 2 and greater than or equal to 1")
-	case schema[0].KeyType != "HASH":
-		return key{}, key{}, validation("Invalid KeySchema: The first KeySchemaElement is not a HASH key type")
-	case len(schema) == 2 && schema[1].KeyType != "RANGE":
-		return key{}, key{}, validation("Invalid KeySchema: The second KeySchemaElement is not a RANGE key type")
-	case len(schema) == 2 && schema[0].AttributeName == schema[1].AttributeName:
-		return key{}, key{}, validation("Both the Hash Key and the Range Key element in the KeySchema have the same name")
-	}
-	for _, k := range schema {
-		if types[k.AttributeName] == "" {
-			return key{}, key{}, validation("One or more parameter values were invalid: Some index key attributes are not defined in AttributeDefinitions. Keys: [%s], AttributeDefinitions: %v", k.AttributeName, names(defs))
-		}
-	}
-	if len(defs) != len(schema) {
-		return key{}, key{}, validation("One or more parameter values were invalid: Number of attributes in KeySchema does not exactly match number of attributes defined in AttributeDefinitions")
-	}
-	hash = key{schema[0].AttributeName, types[schema[0].AttributeName]}
-	if len(schema) == 2 {
-		rng = key{schema[1].AttributeName, types[schema[1].AttributeName]}
-	}
-	return hash, rng, nil
-}
-
-func names(defs []gen.AttributeDefinition) []string {
-	out := make([]string, len(defs))
-	for i, d := range defs {
-		out[i] = d.AttributeName
-	}
-	return out
 }
 
 // checkBilling validates the billing mode and throughput, returning the stored settings.
@@ -283,8 +265,6 @@ func checkBilling(mode string, pt *gen.ProvisionedThroughput) (string, int64, in
 // accepting them silently would change how the application behaves.
 func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	switch {
-	case len(in.GlobalSecondaryIndexes) > 0 || len(in.LocalSecondaryIndexes) > 0:
-		return awserr.Unsupported("Secondary indexes")
 	case in.StreamSpecification != nil && in.StreamSpecification.StreamEnabled != nil && *in.StreamSpecification.StreamEnabled:
 		return awserr.Unsupported("DynamoDB Streams")
 	case len(in.Tags) > 0:
@@ -307,7 +287,11 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 	if err := checkUnsupportedTableOptions(in); err != nil {
 		return nil, err
 	}
-	hash, rng, err := checkKeySchema(in.KeySchema, in.AttributeDefinitions)
+	types, err := attributeTypes(in.AttributeDefinitions)
+	if err != nil {
+		return nil, err
+	}
+	hash, rng, err := keySchema(in.KeySchema, types)
 	if err != nil {
 		return nil, err
 	}
@@ -321,17 +305,23 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 		deletionProtection: in.DeletionProtectionEnabled != nil && *in.DeletionProtectionEnabled,
 		created:            s.clock.Now().UnixMilli(), account: account, region: region,
 	}
+	if t.indexes, err = buildIndexes(t, types, in.GlobalSecondaryIndexes, in.LocalSecondaryIndexes); err != nil {
+		return nil, err
+	}
+	if err := checkDefinitionsUsed(types, t); err != nil {
+		return nil, err
+	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING`,
-		account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created)
+		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING`,
+		account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes))
 	if err != nil {
 		return nil, err
 	}
 	if n, _ := res.RowsAffected(); n == 0 { // SQLite always reports this.
 		return nil, gen.NewResourceInUseExceptionError("Table already exists: " + in.TableName)
 	}
-	return &gen.CreateTableOutput{TableDescription: describe(t, 0, 0)}, nil
+	return &gen.CreateTableOutput{TableDescription: describe(t, tableStats{})}, nil
 }
 
 // uuid returns a random version 4 UUID, the form of a table ID.
@@ -343,17 +333,31 @@ func uuid() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-func describe(t table, count, size int64) *gen.TableDescription {
+// mustJSON encodes index settings, which always encode.
+func mustJSON(v []index) string {
+	if v == nil {
+		v = []index{}
+	}
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+func describe(t table, st tableStats) *gen.TableDescription {
 	created := awsjson.Time{Time: timeFromMillis(t.created)}
-	defs := []gen.AttributeDefinition{{AttributeName: t.hash.name, AttributeType: t.hash.kind}}
-	schema := []gen.KeySchemaElement{{AttributeName: t.hash.name, KeyType: "HASH"}}
-	if t.rng.name != "" {
-		defs = append(defs, gen.AttributeDefinition{AttributeName: t.rng.name, AttributeType: t.rng.kind})
-		schema = append(schema, gen.KeySchemaElement{AttributeName: t.rng.name, KeyType: "RANGE"})
+	// The attribute definitions are every key attribute of the table and its indexes, once each.
+	var defs []gen.AttributeDefinition
+	keys := slices.Concat(t.keys())
+	for _, ix := range t.indexes {
+		keys = append(keys, ix.keys()...)
+	}
+	for _, k := range keys {
+		if !slices.ContainsFunc(defs, func(d gen.AttributeDefinition) bool { return d.AttributeName == k.name }) {
+			defs = append(defs, gen.AttributeDefinition{AttributeName: k.name, AttributeType: k.kind})
+		}
 	}
 	out := &gen.TableDescription{
-		AttributeDefinitions: defs, KeySchema: schema, CreationDateTime: &created,
-		DeletionProtectionEnabled: &t.deletionProtection, ItemCount: &count, TableSizeBytes: &size,
+		AttributeDefinitions: defs, KeySchema: schemaOf(t.hash, t.rng), CreationDateTime: &created,
+		DeletionProtectionEnabled: &t.deletionProtection, ItemCount: &st.count, TableSizeBytes: &st.size,
 		ProvisionedThroughput: &gen.ProvisionedThroughputDescription{
 			ReadCapacityUnits: &t.readUnits, WriteCapacityUnits: &t.writeUnits, NumberOfDecreasesToday: new(int64),
 		},
@@ -362,6 +366,7 @@ func describe(t table, count, size int64) *gen.TableDescription {
 	if t.billing == payPerRequest {
 		out.BillingModeSummary = &gen.BillingModeSummary{BillingMode: payPerRequest, LastUpdateToPayPerRequestDateTime: &created}
 	}
+	describeIndexes(out, t, st)
 	return out
 }
 
@@ -371,12 +376,11 @@ func (s *Service) DescribeTable(ctx context.Context, in *gen.DescribeTableInput)
 	if err != nil {
 		return nil, err
 	}
-	var count, size int64
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(size), 0) FROM items WHERE table_id = ?`, t.rowID).Scan(&count, &size)
+	st, err := stats(ctx, s.db, t)
 	if err != nil {
 		return nil, err
 	}
-	return &gen.DescribeTableOutput{Table: describe(t, count, size)}, nil
+	return &gen.DescribeTableOutput{Table: describe(t, st)}, nil
 }
 
 // ListTables lists table names in order, in pages of at most Limit.
@@ -427,14 +431,14 @@ func (s *Service) DeleteTable(ctx context.Context, in *gen.DeleteTableInput) (*g
 		if t.deletionProtection {
 			return validation("Resource cannot be deleted as it is currently protected against deletion. Disable deletion protection first.")
 		}
-		var count, size int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(size), 0) FROM items WHERE table_id = ?`, t.rowID).Scan(&count, &size); err != nil {
+		st, err := stats(ctx, tx, t)
+		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tables WHERE id = ?`, t.rowID); err != nil {
 			return err
 		}
-		out = describe(t, count, size)
+		out = describe(t, st)
 		out.TableStatus = "DELETING"
 		return nil
 	})

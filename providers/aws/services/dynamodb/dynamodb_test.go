@@ -160,8 +160,6 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"ProvisionedThroughput":{"ReadCapacityUnits":1,"WriteCapacityUnits":0}}`, validationError, "at least 1"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ProvisionedThroughput":{"ReadCapacityUnits":1,"WriteCapacityUnits":1}}`, validationError, "Neither ReadCapacityUnits"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"BillingMode":"FREE"}`, validationError, "billingMode"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalSecondaryIndexes":[{"IndexName":"i"}]}`, notImplemented, "Secondary indexes"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"LocalSecondaryIndexes":[{"IndexName":"i"}]}`, notImplemented, "Secondary indexes"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, notImplemented, "Streams"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"k","Value":"v"}]}`, notImplemented, "tags"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
@@ -201,6 +199,15 @@ func TestListTables(t *testing.T) {
 	}
 	if _, err := e.s.ListTables(e.ctx, &gen.ListTablesInput{Limit: ptr(int32(100))}); err != nil {
 		t.Errorf("limit 100: %v", err)
+	}
+	one, err := e.s.ListTables(e.ctx, &gen.ListTablesInput{Limit: ptr(int32(1))})
+	if err != nil || encode(t, one) != `{"LastEvaluatedTableName":"aaa","TableNames":["aaa"]}` {
+		t.Errorf("limit 1 = %s, %v", encode(t, one), err)
+	}
+	// A page that's exactly full has nothing after it.
+	full, err := e.s.ListTables(e.ctx, &gen.ListTablesInput{Limit: ptr(int32(3))})
+	if err != nil || encode(t, full) != `{"TableNames":["aaa","bbb","ccc"]}` {
+		t.Errorf("full page = %s, %v", encode(t, full), err)
 	}
 }
 
@@ -250,7 +257,7 @@ func TestResponsesCarryTheirChecksum(t *testing.T) {
 
 func TestDescriptorDeclaresTheImplementedOperations(t *testing.T) {
 	d := New().Descriptor()
-	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["TransactWriteItems"] != kernel.LevelNone {
+	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["ExecuteStatement"] != kernel.LevelNone {
 		t.Fatalf("descriptor = %+v", d)
 	}
 }

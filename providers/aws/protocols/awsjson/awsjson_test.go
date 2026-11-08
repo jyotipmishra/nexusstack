@@ -117,6 +117,15 @@ func TestWriteErrorQueryCode(t *testing.T) {
 	}
 }
 
+func TestWriteErrorSendsTheShapesOtherMembers(t *testing.T) {
+	w := httptest.NewRecorder()
+	// A field can't replace the type or message.
+	WriteError(w, &Error{Type: "T", Status: 400, Message: "m", Fields: map[string]any{"Reasons": []string{"a"}, "message": "x", "__type": "y"}})
+	if got := w.Body.String(); got != `{"Reasons":["a"],"__type":"T","message":"m"}` {
+		t.Fatalf("body = %s", got)
+	}
+}
+
 func TestErrorConstructors(t *testing.T) {
 	for _, tc := range []struct {
 		err  *Error

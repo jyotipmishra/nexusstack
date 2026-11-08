@@ -5,19 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hash/fnv"
 	"slices"
 
 	"github.com/jyotipmishra/nexusstack/kernel/store"
-	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/attr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/expr"
 )
-
-func conditionFailed() error {
-	return gen.NewConditionalCheckFailedExceptionError("The conditional request failed")
-}
 
 type execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -43,19 +37,24 @@ func decodeItem(raw string) attr.Item {
 	return item
 }
 
-// save writes an item, replacing any item with the same key.
-func save(ctx context.Context, x execer, t table, k itemKey, item attr.Item) error {
+// save writes an item, replacing any item with the same key, and its index entries, which
+// indexEntries has computed and checked.
+func save(ctx context.Context, x execer, t table, k itemKey, item attr.Item, entries []entry) error {
 	raw, _ := json.Marshal(item) // Attribute values always encode.
-	h := fnv.New32a()
-	_, _ = h.Write(k.hk)
 	_, err := x.ExecContext(ctx, `INSERT OR REPLACE INTO items (table_id, hk, rk, segment, size, item) VALUES (?, ?, ?, ?, ?, ?)`,
-		t.rowID, k.hk, k.rk, h.Sum32(), attr.ItemSize(item), string(raw))
-	return err
+		t.rowID, k.hk, k.rk, segmentOf(k.hk), attr.ItemSize(item), string(raw))
+	if err != nil {
+		return err
+	}
+	return writeEntries(ctx, x, t, k, entries)
 }
 
 func remove(ctx context.Context, x execer, t table, k itemKey) error {
 	_, err := x.ExecContext(ctx, `DELETE FROM items WHERE table_id = ? AND hk = ? AND rk = ?`, t.rowID, k.hk, k.rk)
-	return err
+	if err != nil {
+		return err
+	}
+	return deleteEntries(ctx, x, t, k)
 }
 
 func checkReturnValues(value string, allowed ...string) error {
@@ -65,38 +64,176 @@ func checkReturnValues(value string, allowed ...string) error {
 	return validation("Return values set to invalid value")
 }
 
-// checkWriteOptions validates the options every write shares.
+// checkOnFailure validates ReturnValuesOnConditionCheckFailure.
+func checkOnFailure(value string) error {
+	if value == "" || value == "NONE" || value == "ALL_OLD" {
+		return nil
+	}
+	return validation("1 validation error detected: Value '%s' at 'returnValuesOnConditionCheckFailure' failed to satisfy constraint: Member must satisfy enum value set: [ALL_OLD, NONE]", value)
+}
+
+// checkWriteOptions validates the options every single-item write shares.
 func checkWriteOptions(returnValues, onFailure, consumed string, allowed ...string) error {
 	if err := checkReturnValues(returnValues, allowed...); err != nil {
 		return err
 	}
-	if onFailure == "ALL_OLD" {
-		return awserr.Unsupported("ReturnValuesOnConditionCheckFailure")
+	if err := checkOnFailure(onFailure); err != nil {
+		return err
 	}
 	return checkCapacityMode(consumed)
 }
 
-// writeContext is what a conditional write needs: the table, its condition and placeholders.
-type writeContext struct {
-	t     table
-	cond  expr.Cond
-	exprs *expressions
+const (
+	actionPut    = "Put"
+	actionDelete = "Delete"
+	actionUpdate = "Update"
+	actionCheck  = "ConditionCheck"
+)
+
+// writeSpec is one write as a request describes it.
+type writeSpec struct {
+	kind, table, condition, update string
+	names                          map[string]string
+	values                         map[string]gen.AttributeValue
+	item, key                      map[string]gen.AttributeValue
+	onFailure                      string
 }
 
-func (s *Service) prepareWrite(ctx context.Context, name, condition string, names map[string]string, values map[string]gen.AttributeValue, hasUpdate bool) (writeContext, error) {
-	t, err := lookup(ctx, s.db, name)
+// writeAction is a validated write, ready to run in a transaction.
+type writeAction struct {
+	kind      string
+	t         table
+	key       itemKey
+	keyAttrs  attr.Item
+	cond      expr.Cond
+	item      attr.Item    // For a put.
+	entries   []entry      // For a put.
+	update    *expr.Update // For an update.
+	onFailure string
+}
+
+// prepare validates a write without touching the data.
+func (s *Service) prepare(ctx context.Context, spec writeSpec) (*writeAction, error) {
+	t, err := lookup(ctx, s.db, spec.table)
 	if err != nil {
-		return writeContext{}, err
+		return nil, err
 	}
-	exprs, err := newExpressions(names, values, condition != "" || hasUpdate)
+	exprs, err := newExpressions(spec.names, spec.values, spec.condition != "" || spec.update != "")
 	if err != nil {
-		return writeContext{}, err
+		return nil, err
 	}
-	cond, err := exprs.condition("ConditionExpression", condition)
+	a := &writeAction{kind: spec.kind, t: t, onFailure: spec.onFailure, update: &expr.Update{}}
+	if a.cond, err = exprs.condition("ConditionExpression", spec.condition); err != nil {
+		return nil, err
+	}
+	if spec.update != "" {
+		if a.update, err = expr.ParseUpdate(exprs.ctx, spec.update); err != nil {
+			return nil, toValidation(err)
+		}
+	}
+	if err := exprs.done(); err != nil {
+		return nil, err
+	}
+	if spec.kind == actionPut {
+		return a, a.preparePut(spec.item)
+	}
+	if a.keyAttrs, a.key, err = t.parseKey(spec.key); err != nil {
+		return nil, err
+	}
+	for _, p := range a.update.Paths() {
+		for _, k := range t.keys() {
+			if p[0].Name == k.name {
+				return nil, validation("One or more parameter values were invalid: Cannot update attribute %s. This attribute is part of the key", k.name)
+			}
+		}
+	}
+	return a, nil
+}
+
+func (a *writeAction) preparePut(raw map[string]gen.AttributeValue) error {
+	item, err := attr.NormalizeItem(raw)
 	if err != nil {
-		return writeContext{}, err
+		return toValidation(err)
 	}
-	return writeContext{t, cond, exprs}, nil
+	if a.key, err = a.t.keyOf(item); err != nil {
+		return err
+	}
+	if attr.ItemSize(item) > attr.MaxItemSize {
+		return toValidation(attr.ErrTooLarge)
+	}
+	a.item = item
+	a.entries, err = indexEntries(a.t, item)
+	return err
+}
+
+// check reads the current item and evaluates the condition.
+func (a *writeAction) check(ctx context.Context, q querier) (old attr.Item, ok bool, err error) {
+	old, err = load(ctx, q, a.t, a.key)
+	if err != nil {
+		return nil, false, err
+	}
+	return old, holds(a.cond, old), nil
+}
+
+// conditionFailed is the error for a failed condition, with the item when the request asked
+// for it.
+func (a *writeAction) conditionFailed(old attr.Item) error {
+	err := gen.NewConditionalCheckFailedExceptionError("The conditional request failed")
+	if a.onFailure == "ALL_OLD" && old != nil {
+		err.Fields = map[string]any{"Item": old}
+	}
+	return err
+}
+
+// write applies the change to the item the check read, returning the item as it now is.
+func (a *writeAction) write(ctx context.Context, x execer, old attr.Item) (attr.Item, error) {
+	switch a.kind {
+	case actionPut:
+		return a.item, save(ctx, x, a.t, a.key, a.item, a.entries)
+	case actionDelete:
+		return nil, remove(ctx, x, a.t, a.key)
+	case actionCheck:
+		return old, nil
+	}
+	item := attr.Item{}
+	for name, v := range a.keyAttrs {
+		item[name] = v
+	}
+	if old != nil {
+		item = decodeItem(mustEncode(old)) // A copy, so old stays as it was.
+	}
+	if err := a.update.Apply(item); err != nil {
+		return nil, toValidation(err)
+	}
+	if attr.ItemSize(item) > attr.MaxItemSize {
+		return nil, toValidation(attr.ErrTooLarge)
+	}
+	entries, err := indexEntries(a.t, item)
+	if err != nil {
+		return nil, err
+	}
+	return item, save(ctx, x, a.t, a.key, item, entries)
+}
+
+// run checks and applies one write in its own transaction.
+func (s *Service) run(ctx context.Context, a *writeAction) (old, item attr.Item, err error) {
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var ok bool
+		if old, ok, err = a.check(ctx, tx); err != nil {
+			return err
+		}
+		if !ok {
+			return a.conditionFailed(old)
+		}
+		item, err = a.write(ctx, tx, old)
+		return err
+	})
+	return old, item, err
+}
+
+// writeUnits returns the capacity a write consumed: the larger of the old and new item.
+func writeUnits(old, item attr.Item) float64 {
+	return units(max(attr.ItemSize(item), attr.ItemSize(old)), true, true)
 }
 
 // PutItem stores an item, replacing any item with the same key, if the condition holds.
@@ -107,34 +244,12 @@ func (s *Service) PutItem(ctx context.Context, in *gen.PutItemInput) (*gen.PutIt
 	if err := checkWriteOptions(in.ReturnValues, in.ReturnValuesOnConditionCheckFailure, in.ReturnConsumedCapacity, "NONE", "ALL_OLD"); err != nil {
 		return nil, err
 	}
-	w, err := s.prepareWrite(ctx, in.TableName, in.ConditionExpression, in.ExpressionAttributeNames, in.ExpressionAttributeValues, false)
+	a, err := s.prepare(ctx, writeSpec{kind: actionPut, table: in.TableName, condition: in.ConditionExpression,
+		names: in.ExpressionAttributeNames, values: in.ExpressionAttributeValues, item: in.Item, onFailure: in.ReturnValuesOnConditionCheckFailure})
 	if err != nil {
 		return nil, err
 	}
-	if err := w.exprs.done(); err != nil {
-		return nil, err
-	}
-	item, err := attr.NormalizeItem(in.Item)
-	if err != nil {
-		return nil, toValidation(err)
-	}
-	k, err := w.t.keyOf(item)
-	if err != nil {
-		return nil, err
-	}
-	if attr.ItemSize(item) > attr.MaxItemSize {
-		return nil, toValidation(attr.ErrTooLarge)
-	}
-	var old attr.Item
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if old, err = load(ctx, tx, w.t, k); err != nil {
-			return err
-		}
-		if !holds(w.cond, old) {
-			return conditionFailed()
-		}
-		return save(ctx, tx, w.t, k, item)
-	})
+	old, item, err := s.run(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +257,7 @@ func (s *Service) PutItem(ctx context.Context, in *gen.PutItemInput) (*gen.PutIt
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = old
 	}
-	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, w.t.name, units(max(attr.ItemSize(item), attr.ItemSize(old)), true, true), true)
+	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, a.t.name, writeUnits(old, item), true)
 	return out, nil
 }
 
@@ -154,37 +269,59 @@ func (s *Service) GetItem(ctx context.Context, in *gen.GetItemInput) (*gen.GetIt
 	if err := checkCapacityMode(in.ReturnConsumedCapacity); err != nil {
 		return nil, err
 	}
-	t, err := lookup(ctx, s.db, in.TableName)
+	g, err := s.prepareGet(ctx, in.TableName, in.Key, in.ProjectionExpression, in.ExpressionAttributeNames)
 	if err != nil {
 		return nil, err
 	}
-	exprs, err := newExpressions(in.ExpressionAttributeNames, nil, in.ProjectionExpression != "")
+	item, err := g.read(ctx, s.db)
 	if err != nil {
 		return nil, err
 	}
-	projection, err := exprs.projection(in.ProjectionExpression)
+	consistent := in.ConsistentRead != nil && *in.ConsistentRead
+	out := &gen.GetItemOutput{Item: item}
+	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, g.t.name, units(g.size, false, consistent), false)
+	return out, nil
+}
+
+// getAction is a validated read of one item.
+type getAction struct {
+	t          table
+	key        itemKey
+	projection []attr.Path
+	size       int // The size of the item read, for consumed capacity.
+}
+
+func (s *Service) prepareGet(ctx context.Context, tableName string, key map[string]gen.AttributeValue, projection string, names map[string]string) (*getAction, error) {
+	t, err := lookup(ctx, s.db, tableName)
 	if err != nil {
+		return nil, err
+	}
+	exprs, err := newExpressions(names, nil, projection != "")
+	if err != nil {
+		return nil, err
+	}
+	g := &getAction{t: t}
+	if g.projection, err = exprs.projection(projection); err != nil {
 		return nil, err
 	}
 	if err := exprs.done(); err != nil {
 		return nil, err
 	}
-	_, k, err := t.parseKey(in.Key)
+	_, g.key, err = t.parseKey(key)
+	return g, err
+}
+
+// read returns the item, projected, or nil if it doesn't exist.
+func (g *getAction) read(ctx context.Context, q querier) (attr.Item, error) {
+	item, err := load(ctx, q, g.t, g.key)
 	if err != nil {
 		return nil, err
 	}
-	item, err := load(ctx, s.db, t, k)
-	if err != nil {
-		return nil, err
+	g.size = attr.ItemSize(item)
+	if item != nil && g.projection != nil {
+		item = attr.Project(item, g.projection)
 	}
-	consistent := in.ConsistentRead != nil && *in.ConsistentRead
-	out := &gen.GetItemOutput{}
-	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, t.name, units(attr.ItemSize(item), false, consistent), false)
-	if item != nil && projection != nil {
-		item = attr.Project(item, projection)
-	}
-	out.Item = item
-	return out, nil
+	return item, nil
 }
 
 // DeleteItem deletes an item, if the condition holds. Deleting a missing item succeeds.
@@ -195,27 +332,12 @@ func (s *Service) DeleteItem(ctx context.Context, in *gen.DeleteItemInput) (*gen
 	if err := checkWriteOptions(in.ReturnValues, in.ReturnValuesOnConditionCheckFailure, in.ReturnConsumedCapacity, "NONE", "ALL_OLD"); err != nil {
 		return nil, err
 	}
-	w, err := s.prepareWrite(ctx, in.TableName, in.ConditionExpression, in.ExpressionAttributeNames, in.ExpressionAttributeValues, false)
+	a, err := s.prepare(ctx, writeSpec{kind: actionDelete, table: in.TableName, condition: in.ConditionExpression,
+		names: in.ExpressionAttributeNames, values: in.ExpressionAttributeValues, key: in.Key, onFailure: in.ReturnValuesOnConditionCheckFailure})
 	if err != nil {
 		return nil, err
 	}
-	if err := w.exprs.done(); err != nil {
-		return nil, err
-	}
-	_, k, err := w.t.parseKey(in.Key)
-	if err != nil {
-		return nil, err
-	}
-	var old attr.Item
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if old, err = load(ctx, tx, w.t, k); err != nil {
-			return err
-		}
-		if !holds(w.cond, old) {
-			return conditionFailed()
-		}
-		return remove(ctx, tx, w.t, k)
-	})
+	old, _, err := s.run(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +345,7 @@ func (s *Service) DeleteItem(ctx context.Context, in *gen.DeleteItemInput) (*gen
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = old
 	}
-	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, w.t.name, units(attr.ItemSize(old), true, true), true)
+	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, a.t.name, writeUnits(old, nil), true)
 	return out, nil
 }
 
@@ -236,58 +358,17 @@ func (s *Service) UpdateItem(ctx context.Context, in *gen.UpdateItemInput) (*gen
 		"NONE", "ALL_OLD", "UPDATED_OLD", "ALL_NEW", "UPDATED_NEW"); err != nil {
 		return nil, err
 	}
-	w, err := s.prepareWrite(ctx, in.TableName, in.ConditionExpression, in.ExpressionAttributeNames, in.ExpressionAttributeValues, in.UpdateExpression != "")
+	a, err := s.prepare(ctx, writeSpec{kind: actionUpdate, table: in.TableName, condition: in.ConditionExpression, update: in.UpdateExpression,
+		names: in.ExpressionAttributeNames, values: in.ExpressionAttributeValues, key: in.Key, onFailure: in.ReturnValuesOnConditionCheckFailure})
 	if err != nil {
 		return nil, err
 	}
-	update := &expr.Update{}
-	if in.UpdateExpression != "" {
-		if update, err = expr.ParseUpdate(w.exprs.ctx, in.UpdateExpression); err != nil {
-			return nil, toValidation(err)
-		}
-	}
-	if err := w.exprs.done(); err != nil {
-		return nil, err
-	}
-	keyAttrs, k, err := w.t.parseKey(in.Key)
-	if err != nil {
-		return nil, err
-	}
-	paths := update.Paths()
-	for _, p := range paths {
-		for _, kk := range w.t.keys() {
-			if p[0].Name == kk.name {
-				return nil, validation("One or more parameter values were invalid: Cannot update attribute %s. This attribute is part of the key", kk.name)
-			}
-		}
-	}
-	var old, item attr.Item
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if old, err = load(ctx, tx, w.t, k); err != nil {
-			return err
-		}
-		if !holds(w.cond, old) {
-			return conditionFailed()
-		}
-		item = attr.Item{}
-		for name, v := range keyAttrs {
-			item[name] = v
-		}
-		if old != nil {
-			item = decodeItem(mustEncode(old)) // A copy, so old stays as it was.
-		}
-		if err := update.Apply(item); err != nil {
-			return toValidation(err)
-		}
-		if attr.ItemSize(item) > attr.MaxItemSize {
-			return toValidation(attr.ErrTooLarge)
-		}
-		return save(ctx, tx, w.t, k, item)
-	})
+	old, item, err := s.run(ctx, a)
 	if err != nil {
 		return nil, err
 	}
 	out := &gen.UpdateItemOutput{}
+	paths := a.update.Paths()
 	switch in.ReturnValues {
 	case "ALL_OLD":
 		out.Attributes = old
@@ -298,7 +379,7 @@ func (s *Service) UpdateItem(ctx context.Context, in *gen.UpdateItemInput) (*gen
 	case "UPDATED_NEW":
 		out.Attributes = nonEmpty(attr.Project(item, paths))
 	}
-	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, w.t.name, units(max(attr.ItemSize(item), attr.ItemSize(old)), true, true), true)
+	out.ConsumedCapacity, _ = capacity(in.ReturnConsumedCapacity, a.t.name, writeUnits(old, item), true)
 	return out, nil
 }
 

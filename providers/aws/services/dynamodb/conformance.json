@@ -1,64 +1,154 @@
 {
   "operations": {
+    "BatchGetItem": {
+      "level": "partial",
+      "gaps": "UnprocessedKeys is always empty, because the 16 MB response limit isn't applied. The legacy AttributesToGet parameter is rejected.",
+      "sdkTests": [
+        "TestSDKDynamoDBBatchesAndTransactions"
+      ],
+      "errorTests": [
+        "TestBatchGetItemValidation"
+      ]
+    },
+    "BatchWriteItem": {
+      "level": "partial",
+      "gaps": "The whole batch is applied in one transaction, so UnprocessedItems is always empty. ItemCollectionMetrics aren't returned.",
+      "sdkTests": [
+        "TestSDKDynamoDBBatchesAndTransactions"
+      ],
+      "errorTests": [
+        "TestBatchWriteItemValidation"
+      ]
+    },
     "CreateTable": {
       "level": "partial",
-      "gaps": "Tables are active at once. Secondary indexes, streams, tags, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
-      "sdkTests": ["TestSDKDynamoDBTables"],
-      "errorTests": ["TestCreateTableValidation"]
+      "gaps": "Tables and indexes are active at once. Streams, tags, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "sdkTests": [
+        "TestSDKDynamoDBTables"
+      ],
+      "errorTests": [
+        "TestCreateTableValidation"
+      ]
     },
     "DeleteItem": {
       "level": "partial",
-      "gaps": "The legacy Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected.",
-      "sdkTests": ["TestSDKDynamoDBItems"],
-      "errorTests": ["TestDeleteItemValidation"]
+      "gaps": "The legacy Expected and ConditionalOperator parameters are rejected.",
+      "sdkTests": [
+        "TestSDKDynamoDBItems"
+      ],
+      "errorTests": [
+        "TestDeleteItemValidation"
+      ]
     },
     "DeleteTable": {
       "level": "partial",
       "gaps": "Deletes at once, rather than after a short DELETING period.",
-      "sdkTests": ["TestSDKDynamoDBTables"],
-      "errorTests": ["TestDeleteTable"]
+      "sdkTests": [
+        "TestSDKDynamoDBTables"
+      ],
+      "errorTests": [
+        "TestDeleteTable"
+      ]
     },
     "DescribeTable": {
       "level": "partial",
       "gaps": "Item count and size are exact and current, where AWS updates them about every six hours.",
-      "sdkTests": ["TestSDKDynamoDBTables"],
-      "errorTests": ["TestCreateAndDescribeTable"]
+      "sdkTests": [
+        "TestSDKDynamoDBTables"
+      ],
+      "errorTests": [
+        "TestCreateAndDescribeTable"
+      ]
     },
     "GetItem": {
       "level": "partial",
       "gaps": "The legacy AttributesToGet parameter is rejected. Reserved words in expressions aren't rejected.",
-      "sdkTests": ["TestSDKDynamoDBItems"],
-      "errorTests": ["TestGetItemValidation"]
+      "sdkTests": [
+        "TestSDKDynamoDBItems"
+      ],
+      "errorTests": [
+        "TestGetItemValidation"
+      ]
     },
     "ListTables": {
       "level": "partial",
       "gaps": "Not yet compared with real AWS.",
-      "sdkTests": ["TestSDKDynamoDBTables"],
-      "errorTests": ["TestListTables"]
+      "sdkTests": [
+        "TestSDKDynamoDBTables"
+      ],
+      "errorTests": [
+        "TestListTables"
+      ]
     },
     "PutItem": {
       "level": "partial",
-      "gaps": "The legacy Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected. Reserved words in expressions aren't rejected.",
-      "sdkTests": ["TestSDKDynamoDBItems"],
-      "errorTests": ["TestPutItemValidation"]
+      "gaps": "The legacy Expected and ConditionalOperator parameters are rejected. Reserved words in expressions aren't rejected.",
+      "sdkTests": [
+        "TestSDKDynamoDBItems"
+      ],
+      "errorTests": [
+        "TestPutItemValidation"
+      ]
     },
     "Query": {
       "level": "partial",
-      "gaps": "No secondary indexes yet. The legacy KeyConditions, QueryFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
-      "sdkTests": ["TestSDKDynamoDBQueryAndScan"],
-      "errorTests": ["TestQueryValidation"]
+      "gaps": "The legacy KeyConditions, QueryFilter, AttributesToGet and ConditionalOperator parameters are rejected. Items with equal index keys come back in table key order.",
+      "sdkTests": [
+        "TestSDKDynamoDBQueryAndScan"
+      ],
+      "errorTests": [
+        "TestQueryValidation"
+      ]
     },
     "Scan": {
       "level": "partial",
-      "gaps": "No secondary indexes yet. Items come back in key order rather than AWS's hash order. The legacy ScanFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
-      "sdkTests": ["TestSDKDynamoDBQueryAndScan"],
-      "errorTests": ["TestScanValidation"]
+      "gaps": "Items come back in key order rather than AWS's hash order. The legacy ScanFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
+      "sdkTests": [
+        "TestSDKDynamoDBQueryAndScan"
+      ],
+      "errorTests": [
+        "TestScanValidation"
+      ]
+    },
+    "TransactGetItems": {
+      "level": "partial",
+      "gaps": "The 4 MB size limit isn't applied.",
+      "sdkTests": [
+        "TestSDKDynamoDBBatchesAndTransactions"
+      ],
+      "errorTests": [
+        "TestTransactGetItems"
+      ]
+    },
+    "TransactWriteItems": {
+      "level": "partial",
+      "gaps": "The 4 MB size limit isn't applied, and transactions never conflict with each other, because they run one at a time. ItemCollectionMetrics aren't returned.",
+      "sdkTests": [
+        "TestSDKDynamoDBBatchesAndTransactions"
+      ],
+      "errorTests": [
+        "TestTransactWriteItemsValidation"
+      ]
     },
     "UpdateItem": {
       "level": "partial",
-      "gaps": "The legacy AttributeUpdates, Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected. Reserved words in expressions aren't rejected.",
-      "sdkTests": ["TestSDKDynamoDBItems"],
-      "errorTests": ["TestUpdateItemValidation"]
+      "gaps": "The legacy AttributeUpdates, Expected and ConditionalOperator parameters are rejected. Reserved words in expressions aren't rejected.",
+      "sdkTests": [
+        "TestSDKDynamoDBItems"
+      ],
+      "errorTests": [
+        "TestUpdateItemValidation"
+      ]
+    },
+    "UpdateTable": {
+      "level": "partial",
+      "gaps": "Changes, including a new global index and its backfill, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Streams, replicas, global table settings and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "sdkTests": [
+        "TestSDKDynamoDBIndexes"
+      ],
+      "errorTests": [
+        "TestUpdateTableValidation"
+      ]
     }
   }
 }
