@@ -5,9 +5,17 @@ EXCLUDE := $(MODULE)/internal/nexustest/
 # These must reach 100% from their own tests, not as a side effect of a large test.
 FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
-.PHONY: all generate check lint test race coverage test-group coverage-merge foundations fuzz bench perf mutation docker-smoke clean
+.PHONY: all ci hooks generate check lint test race coverage test-group coverage-merge foundations fuzz bench perf mutation docker-smoke clean
 
 all: lint check coverage
+
+# Runs CI's checks on this machine for the groups this branch changes. See scripts/ci-local.sh.
+ci:
+	./scripts/ci-local.sh
+
+# Makes every git push run "make ci" first. "git push --no-verify" skips it.
+hooks:
+	git config core.hooksPath .githooks
 
 # Each service folder holds its AWS model, and its generated code goes in its api/ folder.
 generate:

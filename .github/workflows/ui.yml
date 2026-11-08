@@ -9,6 +9,7 @@ on:
       # The live end-to-end tests run against the real admin API.
       - "admin/**"
       - "ingress/**"
+      - "providers/aws/aws.go" # Registers services, which the dashboard lists.
   push:
     branches: [main]
     paths:
@@ -17,6 +18,7 @@ on:
       - "docs/DASHBOARD.md"
       - "admin/**"
       - "ingress/**"
+      - "providers/aws/aws.go" # Registers services, which the dashboard lists.
   schedule:
     - cron: "30 3 * * *" # Nightly, to catch new advisories in dependencies.
   workflow_dispatch:

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs CI's checks before anything is pushed, so CI only confirms what's known to pass.
+# Install with "make hooks". Skip once with "git push --no-verify".
+echo "Running the local CI checks before pushing. This takes a few minutes."
+exec ./scripts/ci-local.sh
