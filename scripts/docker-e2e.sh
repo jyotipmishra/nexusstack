@@ -108,6 +108,17 @@ check "copy-object" aws s3api copy-object --bucket photos --key copy.txt --copy-
 check "get-object range" aws s3api get-object --bucket photos --key cat.txt --range bytes=1-2 "$work/range.txt"
 [ "$(cat "$work/range.txt")" = "eo" ] || { echo "FAIL  range contents: $(cat "$work/range.txt")" >&2; exit 1; }
 
+check "put-bucket-versioning" aws s3api put-bucket-versioning --bucket photos --versioning-configuration Status=Enabled
+check "put version 1" aws s3api put-object --bucket photos --key notes.txt --body "$work/cat.txt"
+first=$(printf '%s' "$out" | jq -r .VersionId)
+check "put version 2" aws s3api put-object --bucket photos --key notes.txt --body "$work/range.txt"
+check "delete adds a marker" aws s3api delete-object --bucket photos --key notes.txt
+expect "delete marker" '.DeleteMarker == true'
+check "list-object-versions" aws s3api list-object-versions --bucket photos --prefix notes.txt
+expect "two versions and a marker" '(.Versions | length == 2) and (.DeleteMarkers | length == 1)'
+check "get an old version" aws s3api get-object --bucket photos --key notes.txt --version-id "$first" "$work/first.txt"
+cmp -s "$work/cat.txt" "$work/first.txt" || { echo "FAIL  the old version's contents differ" >&2; exit 1; }
+
 echo "Restart"
 compose restart >/dev/null 2>&1
 compose up -d --wait >/dev/null 2>&1
@@ -120,6 +131,10 @@ check "role survives" aws iam get-role --role-name app
 
 echo "Clean up"
 check "rm recursive" aws s3 rm s3://photos --recursive
+# A versioned bucket keeps versions and markers after rm, so delete each one.
+check "list leftover versions" aws s3api list-object-versions --bucket photos
+printf '%s' "$out" | jq -c '{Objects: [(.Versions // [])[], (.DeleteMarkers // [])[] | {Key, VersionId}], Quiet: true}' >"$work/delete.json"
+check "delete-objects" aws s3api delete-objects --bucket photos --delete "file://$work/delete.json"
 check "delete-bucket" aws s3api delete-bucket --bucket photos
 check "delete-table" aws dynamodb delete-table --table-name orders
 check "delete-queue" aws sqs delete-queue --queue-url "$queue"

@@ -224,18 +224,14 @@ func (s *Service) UploadPartCopy(ctx context.Context, in *gen.UploadPartCopyRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := checkVersion(srcVersion); err != nil {
+	srcB, err := s.findBucket(ctx, srcBucket, in.ExpectedSourceBucketOwner, true)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.findBucket(ctx, srcBucket, in.ExpectedSourceBucketOwner, true); err != nil {
-		return nil, err
-	}
-	src, found, err := currentObject(ctx, s.db, srcBucket, srcKey)
+	src, err := copySource(ctx, s.db, srcB, srcKey, srcVersion)
 	switch {
 	case err != nil:
 		return nil, err
-	case !found:
-		return nil, noSuchKey(srcKey)
 	case slices.Contains(archived, src.storageClass):
 		return nil, gen.NewInvalidObjectStateError("Operation is not valid for the source object's storage class")
 	}
@@ -270,7 +266,8 @@ func (s *Service) UploadPartCopy(ctx context.Context, in *gen.UploadPartCopyRequ
 	modified := time.UnixMilli(p.modified).UTC()
 	result := &gen.CopyPartResult{ETag: `"` + p.etag + `"`, LastModified: &modified}
 	fillChecksum(u.algorithm, p.checksum, &result.ChecksumCRC32, &result.ChecksumCRC32C, &result.ChecksumCRC64NVME, &result.ChecksumSHA1, &result.ChecksumSHA256)
-	return &gen.UploadPartCopyOutput{CopyPartResult: result, ServerSideEncryption: u.settings.sse, SSEKMSKeyId: u.settings.kmsKey}, nil
+	return &gen.UploadPartCopyOutput{CopyPartResult: result, ServerSideEncryption: u.settings.sse, SSEKMSKeyId: u.settings.kmsKey,
+		CopySourceVersionId: reportedVersion(srcB.versioning, src.version)}, nil
 }
 
 // uploadParts reads an upload's parts, in order.
@@ -394,7 +391,8 @@ func (s *Service) CompleteMultipartUpload(ctx context.Context, in *gen.CompleteM
 		return nil, badDigest(u.algorithm)
 	}
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if err := s.saveTx(ctx, tx, o, conditions); err != nil {
+		var err error
+		if o, err = s.saveTx(ctx, tx, o, conditions); err != nil {
 			return err
 		}
 		removed, err := deleteUpload(ctx, tx, u.id)
@@ -407,7 +405,7 @@ func (s *Service) CompleteMultipartUpload(ctx context.Context, in *gen.CompleteM
 		return nil, err
 	}
 	out := &gen.CompleteMultipartUploadOutput{Bucket: o.bucket, Key: o.key, ETag: o.quotedETag(), Location: "/" + o.bucket + "/" + o.key,
-		ChecksumType: o.checksumType, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey}
+		ChecksumType: o.checksumType, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, VersionId: o.reported}
 	fillChecksum(o.checksumAlgorithm, o.checksum, &out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256)
 	return out, nil
 }

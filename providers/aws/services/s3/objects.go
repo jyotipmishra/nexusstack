@@ -70,6 +70,11 @@ type object struct {
 	partCount            int32
 	// parts are a multipart object's parts, in order. They're loaded when a read needs them.
 	parts []part
+	// seq orders a key's versions: the highest is the latest.
+	seq          int64
+	deleteMarker bool
+	// reported is the version ID responses about this object carry, if any.
+	reported string
 }
 
 // part is one part of a multipart object or upload, stored as its own blob.
@@ -82,7 +87,7 @@ type part struct {
 	modified int64
 }
 
-const objectColumns = `bucket, key, version, blob, size, etag, modified, content_type, headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags, checksum_type, parts`
+const objectColumns = `bucket, key, version, blob, size, etag, modified, content_type, headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags, checksum_type, parts, seq, delete_marker`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -90,7 +95,7 @@ func scanObject(row scanner) (object, error) {
 	var o object
 	var headers, metadata, tags string
 	err := row.Scan(&o.bucket, &o.key, &o.version, &o.blob, &o.size, &o.etag, &o.modified, &o.contentType, &headers, &metadata,
-		&o.storageClass, &o.checksumAlgorithm, &o.checksum, &o.sse, &o.kmsKey, &o.acl, &tags, &o.checksumType, &o.partCount)
+		&o.storageClass, &o.checksumAlgorithm, &o.checksum, &o.sse, &o.kmsKey, &o.acl, &tags, &o.checksumType, &o.partCount, &o.seq, &o.deleteMarker)
 	if err != nil {
 		return o, err
 	}
@@ -131,13 +136,11 @@ func loadParts(ctx context.Context, q querier, o *object) error {
 	return rows.Err()
 }
 
-// currentObject returns the object stored under a key, if there is one.
+// currentObject returns the latest version of a key, unless there's none or it's a delete
+// marker.
 func currentObject(ctx context.Context, q querier, bucket, key string) (object, bool, error) {
-	o, err := scanObject(q.QueryRowContext(ctx, `SELECT `+objectColumns+` FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion))
-	if errors.Is(err, sql.ErrNoRows) {
-		return o, false, nil
-	}
-	return o, err == nil, err
+	o, found, err := findVersion(ctx, q, bucket, key, "")
+	return o, found && !o.deleteMarker, err
 }
 
 func noSuchKey(key string) error {
@@ -159,14 +162,6 @@ func invalidRequest(message string) error {
 func checkKey(key string) error {
 	if len(key) > maxKeyLength {
 		return s3Error("KeyTooLongError", http.StatusBadRequest, "Your key is too long")
-	}
-	return nil
-}
-
-// checkVersion accepts the version every object has until versioning arrives.
-func checkVersion(version string) error {
-	if version != "" && version != nullVersion {
-		return invalidArgument("Invalid version id specified")
 	}
 	return nil
 }
@@ -415,53 +410,37 @@ func checkWriteConditions(c writeConditions) error {
 	return nil
 }
 
-// save stores an object's metadata, replacing what the key held, once the bucket and
-// the conditions are confirmed in the same transaction.
-func (s *Service) save(ctx context.Context, o object, c writeConditions) error {
-	return store.InTx(ctx, s.db, func(tx *sql.Tx) error { return s.saveTx(ctx, tx, o, c) })
+// save stores a new version of an object, once the bucket and the conditions are confirmed
+// in the same transaction. It returns the object as saved, with its version.
+func (s *Service) save(ctx context.Context, o object, c writeConditions) (object, error) {
+	var saved object
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		saved, err = s.saveTx(ctx, tx, o, c)
+		return err
+	})
+	return saved, err
 }
 
-// saveTx is save within a transaction the caller manages.
-func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions) error {
-	headers, _ := json.Marshal(o.headers) // These hold only strings.
-	metadata, _ := json.Marshal(o.metadata)
-	tags, _ := json.Marshal(o.tags)
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buckets WHERE name = ?)`, o.bucket).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return noSuchBucket(o.bucket) // Deleted while the contents were uploading.
+// saveTx is save within a transaction the caller manages. Without versioning, the new
+// object replaces the null version. With it, the new one is added.
+func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions) (object, error) {
+	versioning, err := bucketVersioning(ctx, tx, o.bucket)
+	if err != nil {
+		return o, err
 	}
 	existing, found, err := currentObject(ctx, tx, o.bucket, o.key)
 	if err != nil {
-		return err
+		return o, err
 	}
 	existing.key = o.key
 	if err := c.check(existing, found); err != nil {
-		return err
+		return o, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO objects (`+objectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (bucket, key, version) DO UPDATE SET blob = excluded.blob, size = excluded.size, etag = excluded.etag,
-		modified = excluded.modified, content_type = excluded.content_type, headers = excluded.headers, metadata = excluded.metadata,
-		storage_class = excluded.storage_class, checksum_algorithm = excluded.checksum_algorithm, checksum = excluded.checksum,
-		sse = excluded.sse, kms_key = excluded.kms_key, acl = excluded.acl, tags = excluded.tags,
-		checksum_type = excluded.checksum_type, parts = excluded.parts`,
-		o.bucket, o.key, o.version, o.blob, o.size, o.etag, o.modified, o.contentType, string(headers), string(metadata),
-		o.storageClass, o.checksumAlgorithm, o.checksum, o.sse, o.kmsKey, o.acl, string(tags), o.checksumType, len(o.parts))
-	if err != nil {
-		return err
-	}
-	if err := deleteParts(ctx, tx, o.bucket, o.key, o.version); err != nil {
-		return err
-	}
-	for _, p := range o.parts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO object_parts (bucket, key, version, number, blob, size, etag, checksum) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			o.bucket, o.key, o.version, p.number, p.blob, p.size, p.etag, p.checksum); err != nil {
-			return err
-		}
-	}
-	return nil
+	o.version, o.deleteMarker = versionFor(versioning), false
+	o, err = insertObject(ctx, tx, o)
+	o.reported = reportedVersion(versioning, o.version)
+	return o, err
 }
 
 func deleteParts(ctx context.Context, tx *sql.Tx, bucket, key, version string) error {
@@ -508,11 +487,11 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	}
 	headers := objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition, ContentEncoding: withoutChunked(in.ContentEncoding),
 		ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation}
-	o := newObject(in.Bucket, in.Key, r, settingsOf(opts, in.ContentType, headers), s.nowMillis())
-	if err := s.save(ctx, o, conditions); err != nil {
+	o, err := s.save(ctx, newObject(in.Bucket, in.Key, r, settingsOf(opts, in.ContentType, headers), s.nowMillis()), conditions)
+	if err != nil {
 		return nil, err
 	}
-	out := &gen.PutObjectOutput{ETag: o.quotedETag(), ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, ChecksumType: o.checksumType}
+	out := &gen.PutObjectOutput{ETag: o.quotedETag(), ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, ChecksumType: o.checksumType, VersionId: o.reported}
 	setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
 	return out, nil
 }
@@ -537,23 +516,16 @@ func setChecksum(crc32, crc32c, crc64nvme, sha1, sha256, md5, sha512 *string, o 
 
 // readable finds an object for reading.
 func (s *Service) readable(ctx context.Context, bucketName, key, version, expectedOwner, sseCustomer string) (object, error) {
-	if _, err := s.findBucket(ctx, bucketName, expectedOwner, false); err != nil {
-		return object{}, err
-	}
-	if err := checkVersion(version); err != nil {
+	b, err := s.findBucket(ctx, bucketName, expectedOwner, false)
+	if err != nil {
 		return object{}, err
 	}
 	if sseCustomer != "" {
 		return object{}, awserr.Unsupported("Server-side encryption with customer keys")
 	}
-	o, found, err := currentObject(ctx, s.db, bucketName, key)
-	switch {
-	case err != nil:
-		return o, err
-	case !found:
-		return o, noSuchKey(key)
-	}
-	return o, nil
+	o, err := readVersion(ctx, s.db, b, key, version)
+	o.reported = reportedVersion(b.versioning, o.version)
+	return o, err
 }
 
 // byteRange is the part of an object a read returns. end is inclusive.
@@ -751,7 +723,7 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 	}
 	length := r.length()
 	out := &gen.GetObjectOutput{
-		AcceptRanges: "bytes", Body: body, ContentLength: &length, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
+		AcceptRanges: "bytes", Body: body, ContentLength: &length, VersionId: o.reported, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
 		LastModified: o.lastModified(), Metadata: o.metadata, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey,
 		StorageClass: storageClassHeader(o.storageClass), TagCount: tagCount(o.tags), WebsiteRedirectLocation: o.headers.WebsiteRedirectLocation,
 		ContentType:        override(in.ResponseContentType, o.contentType),
@@ -781,7 +753,7 @@ func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*g
 	}
 	length := r.length()
 	out := &gen.HeadObjectOutput{
-		AcceptRanges: "bytes", ContentLength: &length, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
+		AcceptRanges: "bytes", ContentLength: &length, VersionId: o.reported, ContentRange: contentRange(r, o.size), ETag: o.quotedETag(),
 		LastModified: o.lastModified(), Metadata: o.metadata, ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey,
 		StorageClass: storageClassHeader(o.storageClass), TagCount: tagCount(o.tags), WebsiteRedirectLocation: o.headers.WebsiteRedirectLocation,
 		ContentType:        override(in.ResponseContentType, o.contentType),
@@ -826,36 +798,72 @@ func (c deleteConditions) check(o object, found bool) error {
 	return nil
 }
 
-// deleteObject removes the object under a key, if there is one.
-func deleteObject(ctx context.Context, tx *sql.Tx, bucket, key string, c deleteConditions) error {
-	o, found, err := currentObject(ctx, tx, bucket, key)
-	if err != nil {
-		return err
-	}
-	o.key = key
-	if err := c.check(o, found); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion); err != nil {
-		return err
-	}
-	return deleteParts(ctx, tx, bucket, key, nullVersion)
+// deletion is what a delete did: the version it removed or the delete marker it added.
+type deletion struct {
+	version string
+	marker  bool
 }
 
-// DeleteObject deletes an object. Deleting a key that holds nothing succeeds, as on S3.
+// deleteObject deletes a key or one of its versions. Naming a version removes it for good.
+// Otherwise, without versioning the object is removed, and with it a delete marker becomes
+// the latest version, replacing the null version when versioning is suspended.
+func (s *Service) deleteObject(ctx context.Context, tx *sql.Tx, bucket, key, version string, c deleteConditions) (deletion, error) {
+	versioning, err := bucketVersioning(ctx, tx, bucket)
+	if err != nil {
+		return deletion{}, err
+	}
+	var o object
+	var found bool
+	if version != "" {
+		o, found, err = findVersion(ctx, tx, bucket, key, version)
+	} else {
+		o, found, err = currentObject(ctx, tx, bucket, key)
+	}
+	if err != nil {
+		return deletion{}, err
+	}
+	o.key = key
+	if version != "" && !found && versioning == "" && version != nullVersion {
+		return deletion{}, invalidArgument("Invalid version id specified")
+	}
+	if err := c.check(o, found); err != nil {
+		return deletion{}, err
+	}
+	switch {
+	case version != "":
+		return deletion{version: reportedVersion(versioning, version), marker: found && o.deleteMarker}, removeVersion(ctx, tx, bucket, key, version)
+	case versioning == "":
+		return deletion{}, removeVersion(ctx, tx, bucket, key, nullVersion)
+	}
+	marker, err := insertObject(ctx, tx, object{bucket: bucket, key: key, version: versionFor(versioning), deleteMarker: true, modified: s.nowMillis(),
+		headers: objectHeaders{}, metadata: map[string]string{}})
+	return deletion{version: marker.version, marker: true}, err
+}
+
+// DeleteObject deletes an object or one of its versions. Deleting a key that holds nothing
+// succeeds, as on S3.
 func (s *Service) DeleteObject(ctx context.Context, in *gen.DeleteObjectRequest) (*gen.DeleteObjectOutput, error) {
 	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
 		return nil, err
 	}
-	if err := checkVersion(in.VersionId); err != nil {
+	if err := checkVersionID(in.VersionId); err != nil {
 		return nil, err
 	}
 	c := deleteConditions{ifMatch: in.IfMatch, modified: in.IfMatchLastModifiedTime, size: in.IfMatchSize}
-	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error { return deleteObject(ctx, tx, in.Bucket, in.Key, c) })
+	var d deletion
+	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		d, err = s.deleteObject(ctx, tx, in.Bucket, in.Key, in.VersionId, c)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &gen.DeleteObjectOutput{}, nil
+	out := &gen.DeleteObjectOutput{VersionId: d.version}
+	if d.marker {
+		out.DeleteMarker = &d.marker
+	}
+	return out, nil
 }
 
 const maxDeleteObjects = 1000
@@ -880,19 +888,24 @@ func (s *Service) DeleteObjects(ctx context.Context, in *gen.DeleteObjectsReques
 	quiet := in.Delete.Quiet != nil && *in.Delete.Quiet
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		for _, id := range in.Delete.Objects {
-			if err := checkVersion(id.VersionId); err != nil {
-				out.Errors = append(out.Errors, gen.Error{Key: id.Key, VersionId: id.VersionId, Code: "NoSuchVersion", Message: "The specified version does not exist."})
-				continue
-			}
 			c := deleteConditions{ifMatch: id.ETag, modified: id.LastModifiedTime, size: id.Size}
-			err := deleteObject(ctx, tx, in.Bucket, id.Key, c)
+			err := checkVersionID(id.VersionId)
+			var d deletion
+			if err == nil {
+				d, err = s.deleteObject(ctx, tx, in.Bucket, id.Key, id.VersionId, c)
+			}
 			var e *awserr.Error
 			switch {
 			case errors.As(err, &e):
 				out.Errors = append(out.Errors, gen.Error{Key: id.Key, VersionId: id.VersionId, Code: e.Code(), Message: e.Message})
 			case err != nil:
 				return err
-			case !quiet:
+			case quiet:
+			case d.marker && id.VersionId != "":
+				out.Deleted = append(out.Deleted, gen.DeletedObject{Key: id.Key, VersionId: id.VersionId, DeleteMarker: &d.marker, DeleteMarkerVersionId: id.VersionId})
+			case d.marker:
+				out.Deleted = append(out.Deleted, gen.DeletedObject{Key: id.Key, DeleteMarker: &d.marker, DeleteMarkerVersionId: d.version})
+			default:
 				out.Deleted = append(out.Deleted, gen.DeletedObject{Key: id.Key, VersionId: id.VersionId})
 			}
 		}
@@ -931,7 +944,8 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.findBucket(ctx, srcBucket, in.ExpectedSourceBucketOwner, true); err != nil {
+	srcB, err := s.findBucket(ctx, srcBucket, in.ExpectedSourceBucketOwner, true)
+	if err != nil {
 		return nil, err
 	}
 	opts := writeOptions{
@@ -949,15 +963,13 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	case in.ChecksumAlgorithm != "" && checksums[strings.ToUpper(in.ChecksumAlgorithm)] == nil:
 		return nil, invalidChecksum("Checksum algorithm provided is unsupported. Please try again with any of the valid types: [CRC32, CRC32C, CRC64NVME, SHA1, SHA256]")
 	}
-	if err := firstError(checkKey(in.Key), checkVersion(srcVersion), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
+	if err := firstError(checkKey(in.Key), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
 		return nil, err
 	}
-	src, found, err := currentObject(ctx, s.db, srcBucket, srcKey)
+	src, err := copySource(ctx, s.db, srcB, srcKey, srcVersion)
 	switch {
 	case err != nil:
 		return nil, err
-	case !found:
-		return nil, noSuchKey(srcKey)
 	case slices.Contains(archived, src.storageClass):
 		return nil, gen.NewInvalidObjectStateError("Operation is not valid for the source object's storage class")
 	case src.size > maxCopySize:
@@ -975,16 +987,30 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	if err != nil {
 		return nil, err
 	}
-	if dst.bucket == src.bucket && dst.key == src.key && in.MetadataDirective != "REPLACE" && in.StorageClass == "" && in.ServerSideEncryption == "" &&
-		in.WebsiteRedirectLocation == "" && in.ChecksumAlgorithm == "" {
+	// Copying an older version over the key restores it, so only the latest can't be copied
+	// onto itself unchanged.
+	if dst.bucket == src.bucket && dst.key == src.key && srcVersion == "" && in.MetadataDirective != "REPLACE" && in.StorageClass == "" &&
+		in.ServerSideEncryption == "" && in.WebsiteRedirectLocation == "" && in.ChecksumAlgorithm == "" {
 		return nil, invalidRequest("This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.")
 	}
-	if err := s.save(ctx, dst, conditions); err != nil {
+	if dst, err = s.save(ctx, dst, conditions); err != nil {
 		return nil, err
 	}
 	result := &gen.CopyObjectResult{ETag: dst.quotedETag(), LastModified: dst.lastModified(), ChecksumType: dst.checksumType}
 	setChecksum(&result.ChecksumCRC32, &result.ChecksumCRC32C, &result.ChecksumCRC64NVME, &result.ChecksumSHA1, &result.ChecksumSHA256, &result.ChecksumMD5, &result.ChecksumSHA512, dst)
-	return &gen.CopyObjectOutput{CopyObjectResult: result, ServerSideEncryption: dst.sse, SSEKMSKeyId: dst.kmsKey}, nil
+	return &gen.CopyObjectOutput{CopyObjectResult: result, ServerSideEncryption: dst.sse, SSEKMSKeyId: dst.kmsKey, VersionId: dst.reported,
+		CopySourceVersionId: reportedVersion(srcB.versioning, src.version)}, nil
+}
+
+// copySource finds the version a copy reads: the latest, or the one named. Naming a delete
+// marker is a bad request, not a method error as it is for a read.
+func copySource(ctx context.Context, q querier, b bucket, key, version string) (object, error) {
+	src, err := readVersion(ctx, q, b, key, version)
+	var e *awserr.Error
+	if errors.As(err, &e) && e.Code() == "MethodNotAllowed" {
+		return src, invalidRequest("The source of a copy request may not specifically refer to a delete marker by version id.")
+	}
+	return src, err
 }
 
 // copied builds the destination of a copy: the source's contents, with its settings or the

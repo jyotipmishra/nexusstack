@@ -118,6 +118,11 @@ CREATE TABLE upload_parts (
 	PRIMARY KEY (upload, number)
 ) WITHOUT ROWID;
 CREATE INDEX upload_parts_by_blob ON upload_parts (blob);
+`, `
+ALTER TABLE buckets ADD COLUMN versioning TEXT NOT NULL DEFAULT '';
+ALTER TABLE objects ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE objects ADD COLUMN delete_marker INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX objects_by_seq ON objects (bucket, key, seq);
 `}
 
 //go:embed conformance.json
@@ -312,7 +317,7 @@ func noSuchBucket(name string) *awserr.Error {
 }
 
 type bucket struct {
-	name, account, region, location, ownership string
+	name, account, region, location, ownership, versioning string
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -320,8 +325,8 @@ type bucket struct {
 // unless anyRegion is set, because AWS serves a bucket only from its own region.
 func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, anyRegion bool) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}

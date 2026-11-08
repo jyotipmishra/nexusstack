@@ -71,9 +71,11 @@ func (s *Service) list(ctx context.Context, bucket string, l listing) (listed, e
 
 // listBatch reads the next keys after cursor that start with prefix.
 func (s *Service) listBatch(ctx context.Context, bucket, cursor, prefix string) ([]object, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM objects
-		WHERE bucket = ? AND version = ? AND key > ? AND substr(key, 1, length(?)) = ? ORDER BY key LIMIT ?`,
-		bucket, nullVersion, cursor, prefix, prefix, listBatch)
+	// Only each key's latest version is listed, and not if it's a delete marker.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+objectColumns+` FROM objects o
+		WHERE bucket = ? AND key > ? AND substr(key, 1, length(?)) = ? AND delete_marker = 0
+		AND seq = (SELECT max(seq) FROM objects l WHERE l.bucket = o.bucket AND l.key = o.key) ORDER BY key LIMIT ?`,
+		bucket, cursor, prefix, prefix, listBatch)
 	if err != nil {
 		return nil, err
 	}

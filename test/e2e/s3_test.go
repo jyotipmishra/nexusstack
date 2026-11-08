@@ -294,3 +294,57 @@ func TestSDKS3MultipartUploads(t *testing.T) {
 	_, err = c.ListParts(ctx, &s3.ListPartsInput{Bucket: aws.String("videos"), Key: aws.String("trailer.mp4"), UploadId: again.UploadId})
 	wantAPICode(t, err, "NoSuchUpload") // ListParts' model doesn't list the error, so only its code arrives.
 }
+
+func TestSDKS3Versioning(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("docs")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: aws.String("docs"),
+		VersioningConfiguration: &s3types.VersioningConfiguration{Status: s3types.BucketVersioningStatusEnabled}}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := c.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: aws.String("docs")})
+	if err != nil || state.Status != s3types.BucketVersioningStatusEnabled {
+		t.Fatalf("%+v %v", state, err)
+	}
+	var ids []string
+	for _, body := range []string{"draft", "final"} {
+		out, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt"), Body: strings.NewReader(body)})
+		if err != nil || aws.ToString(out.VersionId) == "" {
+			t.Fatalf("%+v %v", out, err)
+		}
+		ids = append(ids, aws.ToString(out.VersionId))
+	}
+	old, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt"), VersionId: aws.String(ids[0])})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := io.ReadAll(old.Body); string(data) != "draft" || aws.ToString(old.VersionId) != ids[0] {
+		t.Fatalf("%q %+v", data, old)
+	}
+	deleted, err := c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt")})
+	if err != nil || !aws.ToBool(deleted.DeleteMarker) {
+		t.Fatalf("%+v %v", deleted, err)
+	}
+	_, err = c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt")})
+	var noKey *s3types.NoSuchKey
+	if !errors.As(err, &noKey) {
+		t.Fatalf("err = %v, want NoSuchKey", err)
+	}
+	versions, err := c.ListObjectVersions(ctx, &s3.ListObjectVersionsInput{Bucket: aws.String("docs")})
+	if err != nil || len(versions.Versions) != 2 || len(versions.DeleteMarkers) != 1 || !aws.ToBool(versions.DeleteMarkers[0].IsLatest) ||
+		aws.ToString(versions.Versions[0].VersionId) != ids[1] {
+		t.Fatalf("%+v %v", versions, err)
+	}
+	// Removing the delete marker brings the object back.
+	if _, err := c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt"), VersionId: deleted.VersionId}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("docs"), Key: aws.String("report.txt")})
+	if err != nil || aws.ToString(head.VersionId) != ids[1] {
+		t.Fatalf("%+v %v", head, err)
+	}
+}

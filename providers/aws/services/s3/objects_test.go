@@ -667,7 +667,7 @@ func TestDeleteObjects(t *testing.T) {
 	for _, f := range out.Errors {
 		failed = append(failed, f.Key+":"+f.Code)
 	}
-	if strings.Join(deleted, " ") != "a@ missing@ c@null" || strings.Join(failed, " ") != "b:NoSuchVersion c:PreconditionFailed" {
+	if strings.Join(deleted, " ") != "a@ missing@ c@null" || strings.Join(failed, " ") != "b:InvalidArgument c:PreconditionFailed" {
 		t.Fatalf("deleted %v, failed %v", deleted, failed)
 	}
 
