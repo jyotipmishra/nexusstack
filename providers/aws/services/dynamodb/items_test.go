@@ -69,7 +69,6 @@ func TestGetItemValidation(t *testing.T) {
 	e := newEnv(t)
 	e.createTable(t, "tbl", "S", "N")
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"tbl","Key":{"pk":{"S":"a"},"sk":{"N":"1"}},"AttributesToGet":["pk"]}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","Key":{"pk":{"S":"a"},"sk":{"N":"1"}},"ReturnConsumedCapacity":"ALL"}`, validationError, "returnConsumedCapacity"},
 		{`{"TableName":"missing","Key":{"pk":{"S":"a"}}}`, "ResourceNotFoundException", "not found"},
 		{`{"TableName":"tbl","Key":{"pk":{"S":"a"},"sk":{"N":"1"}},"ExpressionAttributeNames":{"#n":"n"}}`, validationError, "ExpressionAttributeNames can only be specified when using expressions"},
@@ -92,8 +91,6 @@ func TestPutItemValidation(t *testing.T) {
 	e.createTable(t, "nnn", "N", "")
 	big := strings.Repeat("x", 400*1024)
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"tbl","Item":{},"Expected":{}}`, notImplemented, "Legacy parameters"},
-		{`{"TableName":"tbl","Item":{},"ConditionalOperator":"AND"}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","Item":{},"ReturnValues":"ALL_NEW"}`, validationError, "Return values set to invalid value"},
 		{`{"TableName":"tbl","Item":{},"ReturnValuesOnConditionCheckFailure":"SOME"}`, validationError, "returnValuesOnConditionCheckFailure"},
 		{`{"TableName":"tbl","Item":{},"ReturnConsumedCapacity":"SOME"}`, validationError, "returnConsumedCapacity"},
@@ -193,7 +190,6 @@ func TestDeleteItemValidation(t *testing.T) {
 	e := newEnv(t)
 	e.createTable(t, "tbl", "S", "")
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"tbl","Key":{"pk":{"S":"a"}},"Expected":{}}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","Key":{"pk":{"S":"a"}},"ReturnValues":"UPDATED_NEW"}`, validationError, "Return values set to invalid value"},
 		{`{"TableName":"missing","Key":{"pk":{"S":"a"}}}`, "ResourceNotFoundException", "not found"},
 		{`{"TableName":"tbl","Key":{"pk":{"S":"a"}},"ConditionExpression":"a = :v","ExpressionAttributeValues":{":v":{"S":"x"}},"ExpressionAttributeNames":{"#u":"u"}}`, validationError, "unused in expressions: keys: {#u}"},
@@ -255,7 +251,6 @@ func TestUpdateItemValidation(t *testing.T) {
 	e.put(t, "tbl", `{"pk":{"S":"a"},"sk":{"N":"1"},"word":{"S":"w"}}`)
 	big := strings.Repeat("x", 400*1024)
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{` + key + `,"AttributeUpdates":{}}`, notImplemented, "Legacy parameters"},
 		{`{` + key + `,"ReturnValues":"SOME"}`, validationError, "Return values set to invalid value"},
 		{`{"TableName":"missing","Key":{}}`, "ResourceNotFoundException", "not found"},
 		{`{` + key + `,"UpdateExpression":"SET"}`, validationError, "Invalid UpdateExpression"},

@@ -22,6 +22,7 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -88,6 +89,11 @@ CREATE TABLE transaction_tokens (
 	PRIMARY KEY (account, region, token)
 ) WITHOUT ROWID;
 CREATE INDEX transaction_tokens_by_age ON transaction_tokens (created_at);
+`, scheduler.Migration + `
+ALTER TABLE tables ADD COLUMN ttl_attribute TEXT NOT NULL DEFAULT '';
+ALTER TABLE tables ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE items ADD COLUMN expires INTEGER;
+CREATE INDEX items_by_expiry ON items (expires) WHERE expires IS NOT NULL;
 `}
 
 //go:embed conformance.json
@@ -130,7 +136,11 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 		return err
 	}
 	s.db, s.clock, s.ops = db, k.Clock, gen.Operations(s)
-	return nil
+	k.Scheduler.Register(db)
+	k.Scheduler.Handle(expireTimerKind, s.expireItems)
+	return store.InTx(ctx, db, func(tx *sql.Tx) error {
+		return scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: expireTimerKind, Key: "all", At: k.Clock.Now().Add(expireEvery), Every: expireEvery})
+	})
 }
 
 // Stop has nothing to release, because the kernel owns the database.
@@ -153,7 +163,7 @@ func (c *checksummed) Write(b []byte) (int, error) { return c.body.Write(b) }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := &checksummed{header: w.Header(), status: http.StatusOK}
-	awsjson.Serve(c, r, gen.TargetPrefix, s.ops)
+	awsjson.Serve(c, r.WithContext(context.WithValue(r.Context(), hostKey{}, r.Host)), gen.TargetPrefix, s.ops)
 	w.Header().Set("X-Amz-Crc32", strconv.FormatUint(uint64(crc32.ChecksumIEEE(c.body.Bytes())), 10))
 	w.WriteHeader(c.status)
 	_, _ = w.Write(c.body.Bytes()) // A failed write means the client has gone away.
@@ -194,6 +204,8 @@ type table struct {
 	created            int64
 	account, region    string
 	indexes            []index
+	ttl                string // The TTL attribute, or empty if TTL is off.
+	tags               map[string]string
 }
 
 func (t table) arn() string {
@@ -211,16 +223,17 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTable(row scanner) (table, error) {
 	var t table
-	var indexes string
+	var indexes, tags string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes)
-	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote it.
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags)
+	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
+	_ = json.Unmarshal([]byte(tags), &t.tags)
 	return t, err
 }
 
@@ -267,8 +280,6 @@ func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	switch {
 	case in.StreamSpecification != nil && in.StreamSpecification.StreamEnabled != nil && *in.StreamSpecification.StreamEnabled:
 		return awserr.Unsupported("DynamoDB Streams")
-	case len(in.Tags) > 0:
-		return awserr.Unsupported("Table tags")
 	case len(in.VectorIndexes) > 0:
 		return awserr.Unsupported("Vector indexes")
 	case in.ResourcePolicy != "":
@@ -311,10 +322,13 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 	if err := checkDefinitionsUsed(types, t); err != nil {
 		return nil, err
 	}
+	if t.tags, err = addTags(nil, in.Tags); err != nil {
+		return nil, err
+	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING`,
-		account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes))
+		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING`,
+		account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags))
 	if err != nil {
 		return nil, err
 	}

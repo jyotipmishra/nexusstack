@@ -246,6 +246,14 @@ func wireName(name string, m member) string {
 func (g *gen) tags(name string, m member) string {
 	tags := "json:" + strconv.Quote(name+",omitempty")
 	if g.protocol != "awsquery" {
+		// AWS always sends a required member, even an empty string such as a tag's value.
+		// Other required members are left out only when nil, so an empty list stays [].
+		if _, required := m.Traits[traitRequired]; required {
+			if t := g.m.Shapes[m.Target].Type; t == "string" || t == "enum" {
+				return "json:" + strconv.Quote(name)
+			}
+			return "json:" + strconv.Quote(name+",omitzero")
+		}
 		return tags
 	}
 	wire := wireName(name, m)

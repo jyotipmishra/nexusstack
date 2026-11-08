@@ -166,10 +166,6 @@ func TestQueryValidation(t *testing.T) {
 	values := `"ExpressionAttributeValues":{":a":{"S":"a"}}`
 	kc := `"KeyConditionExpression":"pk = :a",` + values
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"tbl",` + kc + `,"KeyConditions":{}}`, notImplemented, "Legacy parameters"},
-		{`{"TableName":"tbl",` + kc + `,"QueryFilter":{}}`, notImplemented, "Legacy parameters"},
-		{`{"TableName":"tbl",` + kc + `,"AttributesToGet":["pk"]}`, notImplemented, "Legacy parameters"},
-		{`{"TableName":"tbl",` + kc + `,"ConditionalOperator":"OR"}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl",` + kc + `,"ReturnConsumedCapacity":"X"}`, validationError, "returnConsumedCapacity"},
 		{`{"TableName":"missing",` + kc + `}`, "ResourceNotFoundException", "not found"},
 		{`{"TableName":"tbl",` + kc + `,"IndexName":"byDate"}`, validationError, "does not have the specified index: byDate"},
@@ -256,7 +252,6 @@ func TestScanValidation(t *testing.T) {
 	e := newEnv(t)
 	e.seed(t, 1)
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"tbl","ScanFilter":{}}`, notImplemented, "Legacy parameters"},
 		{`{"TableName":"tbl","ExpressionAttributeNames":{"#n":"n"},"ProjectionExpression":"pk"}`, validationError, "unused in expressions: keys: {#n}"},
 		{`{"TableName":"tbl","Segment":0}`, validationError, "TotalSegments parameter is required"},
 		{`{"TableName":"tbl","TotalSegments":2}`, validationError, "Segment parameter is required"},

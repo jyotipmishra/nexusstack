@@ -18,8 +18,8 @@ type ArchivalSummary struct {
 
 // AttributeDefinition is the Smithy shape com.amazonaws.dynamodb#AttributeDefinition.
 type AttributeDefinition struct {
-	AttributeName string `json:"AttributeName,omitempty"`
-	AttributeType string `json:"AttributeType,omitempty"`
+	AttributeName string `json:"AttributeName"`
+	AttributeType string `json:"AttributeType"`
 }
 
 // AttributeValue is the Smithy shape com.amazonaws.dynamodb#AttributeValue.
@@ -51,7 +51,7 @@ type AutoScalingPolicyDescription struct {
 // AutoScalingPolicyUpdate is the Smithy shape com.amazonaws.dynamodb#AutoScalingPolicyUpdate.
 type AutoScalingPolicyUpdate struct {
 	PolicyName                               string                                                     `json:"PolicyName,omitempty"`
-	TargetTrackingScalingPolicyConfiguration *AutoScalingTargetTrackingScalingPolicyConfigurationUpdate `json:"TargetTrackingScalingPolicyConfiguration,omitempty"`
+	TargetTrackingScalingPolicyConfiguration *AutoScalingTargetTrackingScalingPolicyConfigurationUpdate `json:"TargetTrackingScalingPolicyConfiguration,omitzero"`
 }
 
 // AutoScalingSettingsDescription is the Smithy shape com.amazonaws.dynamodb#AutoScalingSettingsDescription.
@@ -77,7 +77,7 @@ type AutoScalingTargetTrackingScalingPolicyConfigurationDescription struct {
 	DisableScaleIn   *bool    `json:"DisableScaleIn,omitempty"`
 	ScaleInCooldown  *int32   `json:"ScaleInCooldown,omitempty"`
 	ScaleOutCooldown *int32   `json:"ScaleOutCooldown,omitempty"`
-	TargetValue      *float64 `json:"TargetValue,omitempty"`
+	TargetValue      *float64 `json:"TargetValue,omitzero"`
 }
 
 // AutoScalingTargetTrackingScalingPolicyConfigurationUpdate is the Smithy shape com.amazonaws.dynamodb#AutoScalingTargetTrackingScalingPolicyConfigurationUpdate.
@@ -85,7 +85,7 @@ type AutoScalingTargetTrackingScalingPolicyConfigurationUpdate struct {
 	DisableScaleIn   *bool    `json:"DisableScaleIn,omitempty"`
 	ScaleInCooldown  *int32   `json:"ScaleInCooldown,omitempty"`
 	ScaleOutCooldown *int32   `json:"ScaleOutCooldown,omitempty"`
-	TargetValue      *float64 `json:"TargetValue,omitempty"`
+	TargetValue      *float64 `json:"TargetValue,omitzero"`
 }
 
 // BackupDescription is the Smithy shape com.amazonaws.dynamodb#BackupDescription.
@@ -97,13 +97,13 @@ type BackupDescription struct {
 
 // BackupDetails is the Smithy shape com.amazonaws.dynamodb#BackupDetails.
 type BackupDetails struct {
-	BackupArn              string        `json:"BackupArn,omitempty"`
-	BackupCreationDateTime *awsjson.Time `json:"BackupCreationDateTime,omitempty"`
+	BackupArn              string        `json:"BackupArn"`
+	BackupCreationDateTime *awsjson.Time `json:"BackupCreationDateTime,omitzero"`
 	BackupExpiryDateTime   *awsjson.Time `json:"BackupExpiryDateTime,omitempty"`
-	BackupName             string        `json:"BackupName,omitempty"`
+	BackupName             string        `json:"BackupName"`
 	BackupSizeBytes        *int64        `json:"BackupSizeBytes,omitempty"`
-	BackupStatus           string        `json:"BackupStatus,omitempty"`
-	BackupType             string        `json:"BackupType,omitempty"`
+	BackupStatus           string        `json:"BackupStatus"`
+	BackupType             string        `json:"BackupType"`
 }
 
 // BackupInUseException is the Smithy shape com.amazonaws.dynamodb#BackupInUseException.
@@ -133,7 +133,7 @@ type BackupSummary struct {
 // BatchExecuteStatementInput is the Smithy shape com.amazonaws.dynamodb#BatchExecuteStatementInput.
 type BatchExecuteStatementInput struct {
 	ReturnConsumedCapacity string                  `json:"ReturnConsumedCapacity,omitempty"`
-	Statements             []BatchStatementRequest `json:"Statements,omitempty"`
+	Statements             []BatchStatementRequest `json:"Statements,omitzero"`
 }
 
 // BatchExecuteStatementOutput is the Smithy shape com.amazonaws.dynamodb#BatchExecuteStatementOutput.
@@ -144,7 +144,7 @@ type BatchExecuteStatementOutput struct {
 
 // BatchGetItemInput is the Smithy shape com.amazonaws.dynamodb#BatchGetItemInput.
 type BatchGetItemInput struct {
-	RequestItems           map[string]KeysAndAttributes `json:"RequestItems,omitempty"`
+	RequestItems           map[string]KeysAndAttributes `json:"RequestItems,omitzero"`
 	ReturnConsumedCapacity string                       `json:"ReturnConsumedCapacity,omitempty"`
 }
 
@@ -167,7 +167,7 @@ type BatchStatementRequest struct {
 	ConsistentRead                      *bool            `json:"ConsistentRead,omitempty"`
 	Parameters                          []AttributeValue `json:"Parameters,omitempty"`
 	ReturnValuesOnConditionCheckFailure string           `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	Statement                           string           `json:"Statement,omitempty"`
+	Statement                           string           `json:"Statement"`
 }
 
 // BatchStatementResponse is the Smithy shape com.amazonaws.dynamodb#BatchStatementResponse.
@@ -179,7 +179,7 @@ type BatchStatementResponse struct {
 
 // BatchWriteItemInput is the Smithy shape com.amazonaws.dynamodb#BatchWriteItemInput.
 type BatchWriteItemInput struct {
-	RequestItems                map[string][]WriteRequest `json:"RequestItems,omitempty"`
+	RequestItems                map[string][]WriteRequest `json:"RequestItems,omitzero"`
 	ReturnConsumedCapacity      string                    `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnItemCollectionMetrics string                    `json:"ReturnItemCollectionMetrics,omitempty"`
 }
@@ -225,10 +225,10 @@ type BulkOperationDescription struct {
 
 // BulkOperationSummary is the Smithy shape com.amazonaws.dynamodb#BulkOperationSummary.
 type BulkOperationSummary struct {
-	BulkOperationArn    string        `json:"BulkOperationArn,omitempty"`
-	BulkOperationStatus string        `json:"BulkOperationStatus,omitempty"`
+	BulkOperationArn    string        `json:"BulkOperationArn"`
+	BulkOperationStatus string        `json:"BulkOperationStatus"`
 	EndTime             *awsjson.Time `json:"EndTime,omitempty"`
-	StartTime           *awsjson.Time `json:"StartTime,omitempty"`
+	StartTime           *awsjson.Time `json:"StartTime,omitzero"`
 }
 
 // BulkOperationTableDetail is the Smithy shape com.amazonaws.dynamodb#BulkOperationTableDetail.
@@ -254,13 +254,13 @@ type BulkOperationVectorBytes struct {
 
 // CancelBulkOperationInput is the Smithy shape com.amazonaws.dynamodb#CancelBulkOperationInput.
 type CancelBulkOperationInput struct {
-	BulkOperationArn string `json:"BulkOperationArn,omitempty"`
+	BulkOperationArn string `json:"BulkOperationArn"`
 }
 
 // CancelBulkOperationOutput is the Smithy shape com.amazonaws.dynamodb#CancelBulkOperationOutput.
 type CancelBulkOperationOutput struct {
-	BulkOperationArn    string `json:"BulkOperationArn,omitempty"`
-	BulkOperationStatus string `json:"BulkOperationStatus,omitempty"`
+	BulkOperationArn    string `json:"BulkOperationArn"`
+	BulkOperationStatus string `json:"BulkOperationStatus"`
 }
 
 // CancellationReason is the Smithy shape com.amazonaws.dynamodb#CancellationReason.
@@ -280,17 +280,17 @@ type Capacity struct {
 // Condition is the Smithy shape com.amazonaws.dynamodb#Condition.
 type Condition struct {
 	AttributeValueList []AttributeValue `json:"AttributeValueList,omitempty"`
-	ComparisonOperator string           `json:"ComparisonOperator,omitempty"`
+	ComparisonOperator string           `json:"ComparisonOperator"`
 }
 
 // ConditionCheck is the Smithy shape com.amazonaws.dynamodb#ConditionCheck.
 type ConditionCheck struct {
-	ConditionExpression                 string                    `json:"ConditionExpression,omitempty"`
+	ConditionExpression                 string                    `json:"ConditionExpression"`
 	ExpressionAttributeNames            map[string]string         `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue `json:"ExpressionAttributeValues,omitempty"`
-	Key                                 map[string]AttributeValue `json:"Key,omitempty"`
+	Key                                 map[string]AttributeValue `json:"Key,omitzero"`
 	ReturnValuesOnConditionCheckFailure string                    `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                    `json:"TableName,omitempty"`
+	TableName                           string                    `json:"TableName"`
 }
 
 // ConditionalCheckFailedException is the Smithy shape com.amazonaws.dynamodb#ConditionalCheckFailedException.
@@ -313,7 +313,7 @@ type ConsumedCapacity struct {
 
 // ContinuousBackupsDescription is the Smithy shape com.amazonaws.dynamodb#ContinuousBackupsDescription.
 type ContinuousBackupsDescription struct {
-	ContinuousBackupsStatus        string                          `json:"ContinuousBackupsStatus,omitempty"`
+	ContinuousBackupsStatus        string                          `json:"ContinuousBackupsStatus"`
 	PointInTimeRecoveryDescription *PointInTimeRecoveryDescription `json:"PointInTimeRecoveryDescription,omitempty"`
 }
 
@@ -332,8 +332,8 @@ type ContributorInsightsSummary struct {
 
 // CreateBackupInput is the Smithy shape com.amazonaws.dynamodb#CreateBackupInput.
 type CreateBackupInput struct {
-	BackupName string `json:"BackupName,omitempty"`
-	TableName  string `json:"TableName,omitempty"`
+	BackupName string `json:"BackupName"`
+	TableName  string `json:"TableName"`
 }
 
 // CreateBackupOutput is the Smithy shape com.amazonaws.dynamodb#CreateBackupOutput.
@@ -343,18 +343,18 @@ type CreateBackupOutput struct {
 
 // CreateGlobalSecondaryIndexAction is the Smithy shape com.amazonaws.dynamodb#CreateGlobalSecondaryIndexAction.
 type CreateGlobalSecondaryIndexAction struct {
-	IndexName             string                 `json:"IndexName,omitempty"`
-	KeySchema             []KeySchemaElement     `json:"KeySchema,omitempty"`
+	IndexName             string                 `json:"IndexName"`
+	KeySchema             []KeySchemaElement     `json:"KeySchema,omitzero"`
 	OnDemandThroughput    *OnDemandThroughput    `json:"OnDemandThroughput,omitempty"`
-	Projection            *Projection            `json:"Projection,omitempty"`
+	Projection            *Projection            `json:"Projection,omitzero"`
 	ProvisionedThroughput *ProvisionedThroughput `json:"ProvisionedThroughput,omitempty"`
 	WarmThroughput        *WarmThroughput        `json:"WarmThroughput,omitempty"`
 }
 
 // CreateGlobalTableInput is the Smithy shape com.amazonaws.dynamodb#CreateGlobalTableInput.
 type CreateGlobalTableInput struct {
-	GlobalTableName  string    `json:"GlobalTableName,omitempty"`
-	ReplicationGroup []Replica `json:"ReplicationGroup,omitempty"`
+	GlobalTableName  string    `json:"GlobalTableName"`
+	ReplicationGroup []Replica `json:"ReplicationGroup,omitzero"`
 }
 
 // CreateGlobalTableOutput is the Smithy shape com.amazonaws.dynamodb#CreateGlobalTableOutput.
@@ -364,12 +364,12 @@ type CreateGlobalTableOutput struct {
 
 // CreateGlobalTableWitnessGroupMemberAction is the Smithy shape com.amazonaws.dynamodb#CreateGlobalTableWitnessGroupMemberAction.
 type CreateGlobalTableWitnessGroupMemberAction struct {
-	RegionName string `json:"RegionName,omitempty"`
+	RegionName string `json:"RegionName"`
 }
 
 // CreateReplicaAction is the Smithy shape com.amazonaws.dynamodb#CreateReplicaAction.
 type CreateReplicaAction struct {
-	RegionName string `json:"RegionName,omitempty"`
+	RegionName string `json:"RegionName"`
 }
 
 // CreateReplicationGroupMemberAction is the Smithy shape com.amazonaws.dynamodb#CreateReplicationGroupMemberAction.
@@ -378,7 +378,7 @@ type CreateReplicationGroupMemberAction struct {
 	KMSMasterKeyId                string                         `json:"KMSMasterKeyId,omitempty"`
 	OnDemandThroughputOverride    *OnDemandThroughputOverride    `json:"OnDemandThroughputOverride,omitempty"`
 	ProvisionedThroughputOverride *ProvisionedThroughputOverride `json:"ProvisionedThroughputOverride,omitempty"`
-	RegionName                    string                         `json:"RegionName,omitempty"`
+	RegionName                    string                         `json:"RegionName"`
 	TableClassOverride            string                         `json:"TableClassOverride,omitempty"`
 }
 
@@ -398,7 +398,7 @@ type CreateTableInput struct {
 	SSESpecification                   *SSESpecification      `json:"SSESpecification,omitempty"`
 	StreamSpecification                *StreamSpecification   `json:"StreamSpecification,omitempty"`
 	TableClass                         string                 `json:"TableClass,omitempty"`
-	TableName                          string                 `json:"TableName,omitempty"`
+	TableName                          string                 `json:"TableName"`
 	Tags                               []Tag                  `json:"Tags,omitempty"`
 	VectorIndexes                      []VectorIndex          `json:"VectorIndexes,omitempty"`
 	WarmThroughput                     *WarmThroughput        `json:"WarmThroughput,omitempty"`
@@ -411,12 +411,12 @@ type CreateTableOutput struct {
 
 // CreateVectorIndexAction is the Smithy shape com.amazonaws.dynamodb#CreateVectorIndexAction.
 type CreateVectorIndexAction struct {
-	Dimensions       *int64                     `json:"Dimensions,omitempty"`
-	DistanceFunction string                     `json:"DistanceFunction,omitempty"`
-	IndexName        string                     `json:"IndexName,omitempty"`
-	Projection       *Projection                `json:"Projection,omitempty"`
+	Dimensions       *int64                     `json:"Dimensions,omitzero"`
+	DistanceFunction string                     `json:"DistanceFunction"`
+	IndexName        string                     `json:"IndexName"`
+	Projection       *Projection                `json:"Projection,omitzero"`
 	SearchSchema     []SearchSchemaElement      `json:"SearchSchema,omitempty"`
-	VectorAttribute  *VectorAttributeDefinition `json:"VectorAttribute,omitempty"`
+	VectorAttribute  *VectorAttributeDefinition `json:"VectorAttribute,omitzero"`
 }
 
 // CsvOptions is the Smithy shape com.amazonaws.dynamodb#CsvOptions.
@@ -430,14 +430,14 @@ type Delete struct {
 	ConditionExpression                 string                    `json:"ConditionExpression,omitempty"`
 	ExpressionAttributeNames            map[string]string         `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue `json:"ExpressionAttributeValues,omitempty"`
-	Key                                 map[string]AttributeValue `json:"Key,omitempty"`
+	Key                                 map[string]AttributeValue `json:"Key,omitzero"`
 	ReturnValuesOnConditionCheckFailure string                    `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                    `json:"TableName,omitempty"`
+	TableName                           string                    `json:"TableName"`
 }
 
 // DeleteBackupInput is the Smithy shape com.amazonaws.dynamodb#DeleteBackupInput.
 type DeleteBackupInput struct {
-	BackupArn string `json:"BackupArn,omitempty"`
+	BackupArn string `json:"BackupArn"`
 }
 
 // DeleteBackupOutput is the Smithy shape com.amazonaws.dynamodb#DeleteBackupOutput.
@@ -447,12 +447,12 @@ type DeleteBackupOutput struct {
 
 // DeleteGlobalSecondaryIndexAction is the Smithy shape com.amazonaws.dynamodb#DeleteGlobalSecondaryIndexAction.
 type DeleteGlobalSecondaryIndexAction struct {
-	IndexName string `json:"IndexName,omitempty"`
+	IndexName string `json:"IndexName"`
 }
 
 // DeleteGlobalTableWitnessGroupMemberAction is the Smithy shape com.amazonaws.dynamodb#DeleteGlobalTableWitnessGroupMemberAction.
 type DeleteGlobalTableWitnessGroupMemberAction struct {
-	RegionName string `json:"RegionName,omitempty"`
+	RegionName string `json:"RegionName"`
 }
 
 // DeleteItemInput is the Smithy shape com.amazonaws.dynamodb#DeleteItemInput.
@@ -462,12 +462,12 @@ type DeleteItemInput struct {
 	Expected                            map[string]ExpectedAttributeValue `json:"Expected,omitempty"`
 	ExpressionAttributeNames            map[string]string                 `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue         `json:"ExpressionAttributeValues,omitempty"`
-	Key                                 map[string]AttributeValue         `json:"Key,omitempty"`
+	Key                                 map[string]AttributeValue         `json:"Key,omitzero"`
 	ReturnConsumedCapacity              string                            `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnItemCollectionMetrics         string                            `json:"ReturnItemCollectionMetrics,omitempty"`
 	ReturnValues                        string                            `json:"ReturnValues,omitempty"`
 	ReturnValuesOnConditionCheckFailure string                            `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                            `json:"TableName,omitempty"`
+	TableName                           string                            `json:"TableName"`
 }
 
 // DeleteItemOutput is the Smithy shape com.amazonaws.dynamodb#DeleteItemOutput.
@@ -479,23 +479,23 @@ type DeleteItemOutput struct {
 
 // DeleteReplicaAction is the Smithy shape com.amazonaws.dynamodb#DeleteReplicaAction.
 type DeleteReplicaAction struct {
-	RegionName string `json:"RegionName,omitempty"`
+	RegionName string `json:"RegionName"`
 }
 
 // DeleteReplicationGroupMemberAction is the Smithy shape com.amazonaws.dynamodb#DeleteReplicationGroupMemberAction.
 type DeleteReplicationGroupMemberAction struct {
-	RegionName string `json:"RegionName,omitempty"`
+	RegionName string `json:"RegionName"`
 }
 
 // DeleteRequest is the Smithy shape com.amazonaws.dynamodb#DeleteRequest.
 type DeleteRequest struct {
-	Key map[string]AttributeValue `json:"Key,omitempty"`
+	Key map[string]AttributeValue `json:"Key,omitzero"`
 }
 
 // DeleteResourcePolicyInput is the Smithy shape com.amazonaws.dynamodb#DeleteResourcePolicyInput.
 type DeleteResourcePolicyInput struct {
 	ExpectedRevisionId string `json:"ExpectedRevisionId,omitempty"`
-	ResourceArn        string `json:"ResourceArn,omitempty"`
+	ResourceArn        string `json:"ResourceArn"`
 }
 
 // DeleteResourcePolicyOutput is the Smithy shape com.amazonaws.dynamodb#DeleteResourcePolicyOutput.
@@ -505,7 +505,7 @@ type DeleteResourcePolicyOutput struct {
 
 // DeleteTableInput is the Smithy shape com.amazonaws.dynamodb#DeleteTableInput.
 type DeleteTableInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DeleteTableOutput is the Smithy shape com.amazonaws.dynamodb#DeleteTableOutput.
@@ -515,12 +515,12 @@ type DeleteTableOutput struct {
 
 // DeleteVectorIndexAction is the Smithy shape com.amazonaws.dynamodb#DeleteVectorIndexAction.
 type DeleteVectorIndexAction struct {
-	IndexName string `json:"IndexName,omitempty"`
+	IndexName string `json:"IndexName"`
 }
 
 // DescribeBackupInput is the Smithy shape com.amazonaws.dynamodb#DescribeBackupInput.
 type DescribeBackupInput struct {
-	BackupArn string `json:"BackupArn,omitempty"`
+	BackupArn string `json:"BackupArn"`
 }
 
 // DescribeBackupOutput is the Smithy shape com.amazonaws.dynamodb#DescribeBackupOutput.
@@ -530,17 +530,17 @@ type DescribeBackupOutput struct {
 
 // DescribeBulkOperationInput is the Smithy shape com.amazonaws.dynamodb#DescribeBulkOperationInput.
 type DescribeBulkOperationInput struct {
-	BulkOperationArn string `json:"BulkOperationArn,omitempty"`
+	BulkOperationArn string `json:"BulkOperationArn"`
 }
 
 // DescribeBulkOperationOutput is the Smithy shape com.amazonaws.dynamodb#DescribeBulkOperationOutput.
 type DescribeBulkOperationOutput struct {
-	BulkOperationDescription *BulkOperationDescription `json:"BulkOperationDescription,omitempty"`
+	BulkOperationDescription *BulkOperationDescription `json:"BulkOperationDescription,omitzero"`
 }
 
 // DescribeContinuousBackupsInput is the Smithy shape com.amazonaws.dynamodb#DescribeContinuousBackupsInput.
 type DescribeContinuousBackupsInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeContinuousBackupsOutput is the Smithy shape com.amazonaws.dynamodb#DescribeContinuousBackupsOutput.
@@ -551,7 +551,7 @@ type DescribeContinuousBackupsOutput struct {
 // DescribeContributorInsightsInput is the Smithy shape com.amazonaws.dynamodb#DescribeContributorInsightsInput.
 type DescribeContributorInsightsInput struct {
 	IndexName string `json:"IndexName,omitempty"`
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeContributorInsightsOutput is the Smithy shape com.amazonaws.dynamodb#DescribeContributorInsightsOutput.
@@ -571,12 +571,12 @@ type DescribeEndpointsRequest struct {
 
 // DescribeEndpointsResponse is the Smithy shape com.amazonaws.dynamodb#DescribeEndpointsResponse.
 type DescribeEndpointsResponse struct {
-	Endpoints []Endpoint `json:"Endpoints,omitempty"`
+	Endpoints []Endpoint `json:"Endpoints,omitzero"`
 }
 
 // DescribeExportInput is the Smithy shape com.amazonaws.dynamodb#DescribeExportInput.
 type DescribeExportInput struct {
-	ExportArn string `json:"ExportArn,omitempty"`
+	ExportArn string `json:"ExportArn"`
 }
 
 // DescribeExportOutput is the Smithy shape com.amazonaws.dynamodb#DescribeExportOutput.
@@ -586,7 +586,7 @@ type DescribeExportOutput struct {
 
 // DescribeGlobalTableInput is the Smithy shape com.amazonaws.dynamodb#DescribeGlobalTableInput.
 type DescribeGlobalTableInput struct {
-	GlobalTableName string `json:"GlobalTableName,omitempty"`
+	GlobalTableName string `json:"GlobalTableName"`
 }
 
 // DescribeGlobalTableOutput is the Smithy shape com.amazonaws.dynamodb#DescribeGlobalTableOutput.
@@ -596,7 +596,7 @@ type DescribeGlobalTableOutput struct {
 
 // DescribeGlobalTableSettingsInput is the Smithy shape com.amazonaws.dynamodb#DescribeGlobalTableSettingsInput.
 type DescribeGlobalTableSettingsInput struct {
-	GlobalTableName string `json:"GlobalTableName,omitempty"`
+	GlobalTableName string `json:"GlobalTableName"`
 }
 
 // DescribeGlobalTableSettingsOutput is the Smithy shape com.amazonaws.dynamodb#DescribeGlobalTableSettingsOutput.
@@ -607,17 +607,17 @@ type DescribeGlobalTableSettingsOutput struct {
 
 // DescribeImportInput is the Smithy shape com.amazonaws.dynamodb#DescribeImportInput.
 type DescribeImportInput struct {
-	ImportArn string `json:"ImportArn,omitempty"`
+	ImportArn string `json:"ImportArn"`
 }
 
 // DescribeImportOutput is the Smithy shape com.amazonaws.dynamodb#DescribeImportOutput.
 type DescribeImportOutput struct {
-	ImportTableDescription *ImportTableDescription `json:"ImportTableDescription,omitempty"`
+	ImportTableDescription *ImportTableDescription `json:"ImportTableDescription,omitzero"`
 }
 
 // DescribeKinesisStreamingDestinationInput is the Smithy shape com.amazonaws.dynamodb#DescribeKinesisStreamingDestinationInput.
 type DescribeKinesisStreamingDestinationInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeKinesisStreamingDestinationOutput is the Smithy shape com.amazonaws.dynamodb#DescribeKinesisStreamingDestinationOutput.
@@ -640,7 +640,7 @@ type DescribeLimitsOutput struct {
 
 // DescribeTableInput is the Smithy shape com.amazonaws.dynamodb#DescribeTableInput.
 type DescribeTableInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeTableOutput is the Smithy shape com.amazonaws.dynamodb#DescribeTableOutput.
@@ -650,7 +650,7 @@ type DescribeTableOutput struct {
 
 // DescribeTableReplicaAutoScalingInput is the Smithy shape com.amazonaws.dynamodb#DescribeTableReplicaAutoScalingInput.
 type DescribeTableReplicaAutoScalingInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeTableReplicaAutoScalingOutput is the Smithy shape com.amazonaws.dynamodb#DescribeTableReplicaAutoScalingOutput.
@@ -660,7 +660,7 @@ type DescribeTableReplicaAutoScalingOutput struct {
 
 // DescribeTimeToLiveInput is the Smithy shape com.amazonaws.dynamodb#DescribeTimeToLiveInput.
 type DescribeTimeToLiveInput struct {
-	TableName string `json:"TableName,omitempty"`
+	TableName string `json:"TableName"`
 }
 
 // DescribeTimeToLiveOutput is the Smithy shape com.amazonaws.dynamodb#DescribeTimeToLiveOutput.
@@ -670,8 +670,8 @@ type DescribeTimeToLiveOutput struct {
 
 // DisassociateReplicationGroupMemberAction is the Smithy shape com.amazonaws.dynamodb#DisassociateReplicationGroupMemberAction.
 type DisassociateReplicationGroupMemberAction struct {
-	DisassociationMode string `json:"DisassociationMode,omitempty"`
-	RegionName         string `json:"RegionName,omitempty"`
+	DisassociationMode string `json:"DisassociationMode"`
+	RegionName         string `json:"RegionName"`
 }
 
 // DuplicateItemException is the Smithy shape com.amazonaws.dynamodb#DuplicateItemException.
@@ -686,8 +686,8 @@ type EnableKinesisStreamingConfiguration struct {
 
 // Endpoint is the Smithy shape com.amazonaws.dynamodb#Endpoint.
 type Endpoint struct {
-	Address              string `json:"Address,omitempty"`
-	CachePeriodInMinutes *int64 `json:"CachePeriodInMinutes,omitempty"`
+	Address              string `json:"Address"`
+	CachePeriodInMinutes *int64 `json:"CachePeriodInMinutes,omitzero"`
 }
 
 // ExecuteStatementInput is the Smithy shape com.amazonaws.dynamodb#ExecuteStatementInput.
@@ -698,7 +698,7 @@ type ExecuteStatementInput struct {
 	Parameters                          []AttributeValue `json:"Parameters,omitempty"`
 	ReturnConsumedCapacity              string           `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnValuesOnConditionCheckFailure string           `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	Statement                           string           `json:"Statement,omitempty"`
+	Statement                           string           `json:"Statement"`
 }
 
 // ExecuteStatementOutput is the Smithy shape com.amazonaws.dynamodb#ExecuteStatementOutput.
@@ -713,7 +713,7 @@ type ExecuteStatementOutput struct {
 type ExecuteTransactionInput struct {
 	ClientRequestToken     string                   `json:"ClientRequestToken,omitempty"`
 	ReturnConsumedCapacity string                   `json:"ReturnConsumedCapacity,omitempty"`
-	TransactStatements     []ParameterizedStatement `json:"TransactStatements,omitempty"`
+	TransactStatements     []ParameterizedStatement `json:"TransactStatements,omitzero"`
 }
 
 // ExecuteTransactionOutput is the Smithy shape com.amazonaws.dynamodb#ExecuteTransactionOutput.
@@ -781,12 +781,12 @@ type ExportTableToPointInTimeInput struct {
 	ExportType                     string                          `json:"ExportType,omitempty"`
 	FilterSpecification            *FilterSpecification            `json:"FilterSpecification,omitempty"`
 	IncrementalExportSpecification *IncrementalExportSpecification `json:"IncrementalExportSpecification,omitempty"`
-	S3Bucket                       string                          `json:"S3Bucket,omitempty"`
+	S3Bucket                       string                          `json:"S3Bucket"`
 	S3BucketOwner                  string                          `json:"S3BucketOwner,omitempty"`
 	S3Prefix                       string                          `json:"S3Prefix,omitempty"`
 	S3SseAlgorithm                 string                          `json:"S3SseAlgorithm,omitempty"`
 	S3SseKmsKeyId                  string                          `json:"S3SseKmsKeyId,omitempty"`
-	TableArn                       string                          `json:"TableArn,omitempty"`
+	TableArn                       string                          `json:"TableArn"`
 }
 
 // ExportTableToPointInTimeOutput is the Smithy shape com.amazonaws.dynamodb#ExportTableToPointInTimeOutput.
@@ -812,9 +812,9 @@ type FilterSpecification struct {
 // Get is the Smithy shape com.amazonaws.dynamodb#Get.
 type Get struct {
 	ExpressionAttributeNames map[string]string         `json:"ExpressionAttributeNames,omitempty"`
-	Key                      map[string]AttributeValue `json:"Key,omitempty"`
+	Key                      map[string]AttributeValue `json:"Key,omitzero"`
 	ProjectionExpression     string                    `json:"ProjectionExpression,omitempty"`
-	TableName                string                    `json:"TableName,omitempty"`
+	TableName                string                    `json:"TableName"`
 }
 
 // GetItemInput is the Smithy shape com.amazonaws.dynamodb#GetItemInput.
@@ -822,10 +822,10 @@ type GetItemInput struct {
 	AttributesToGet          []string                  `json:"AttributesToGet,omitempty"`
 	ConsistentRead           *bool                     `json:"ConsistentRead,omitempty"`
 	ExpressionAttributeNames map[string]string         `json:"ExpressionAttributeNames,omitempty"`
-	Key                      map[string]AttributeValue `json:"Key,omitempty"`
+	Key                      map[string]AttributeValue `json:"Key,omitzero"`
 	ProjectionExpression     string                    `json:"ProjectionExpression,omitempty"`
 	ReturnConsumedCapacity   string                    `json:"ReturnConsumedCapacity,omitempty"`
-	TableName                string                    `json:"TableName,omitempty"`
+	TableName                string                    `json:"TableName"`
 }
 
 // GetItemOutput is the Smithy shape com.amazonaws.dynamodb#GetItemOutput.
@@ -836,7 +836,7 @@ type GetItemOutput struct {
 
 // GetResourcePolicyInput is the Smithy shape com.amazonaws.dynamodb#GetResourcePolicyInput.
 type GetResourcePolicyInput struct {
-	ResourceArn string `json:"ResourceArn,omitempty"`
+	ResourceArn string `json:"ResourceArn"`
 }
 
 // GetResourcePolicyOutput is the Smithy shape com.amazonaws.dynamodb#GetResourcePolicyOutput.
@@ -847,10 +847,10 @@ type GetResourcePolicyOutput struct {
 
 // GlobalSecondaryIndex is the Smithy shape com.amazonaws.dynamodb#GlobalSecondaryIndex.
 type GlobalSecondaryIndex struct {
-	IndexName             string                 `json:"IndexName,omitempty"`
-	KeySchema             []KeySchemaElement     `json:"KeySchema,omitempty"`
+	IndexName             string                 `json:"IndexName"`
+	KeySchema             []KeySchemaElement     `json:"KeySchema,omitzero"`
 	OnDemandThroughput    *OnDemandThroughput    `json:"OnDemandThroughput,omitempty"`
-	Projection            *Projection            `json:"Projection,omitempty"`
+	Projection            *Projection            `json:"Projection,omitzero"`
 	ProvisionedThroughput *ProvisionedThroughput `json:"ProvisionedThroughput,omitempty"`
 	WarmThroughput        *WarmThroughput        `json:"WarmThroughput,omitempty"`
 }
@@ -921,7 +921,7 @@ type GlobalTableDescription struct {
 
 // GlobalTableGlobalSecondaryIndexSettingsUpdate is the Smithy shape com.amazonaws.dynamodb#GlobalTableGlobalSecondaryIndexSettingsUpdate.
 type GlobalTableGlobalSecondaryIndexSettingsUpdate struct {
-	IndexName                                         string                     `json:"IndexName,omitempty"`
+	IndexName                                         string                     `json:"IndexName"`
 	ProvisionedWriteCapacityAutoScalingSettingsUpdate *AutoScalingSettingsUpdate `json:"ProvisionedWriteCapacityAutoScalingSettingsUpdate,omitempty"`
 	ProvisionedWriteCapacityUnits                     *int64                     `json:"ProvisionedWriteCapacityUnits,omitempty"`
 }
@@ -997,15 +997,15 @@ type ImportTableDescription struct {
 type ImportTableInput struct {
 	ClientToken             string                   `json:"ClientToken,omitempty"`
 	InputCompressionType    string                   `json:"InputCompressionType,omitempty"`
-	InputFormat             string                   `json:"InputFormat,omitempty"`
+	InputFormat             string                   `json:"InputFormat"`
 	InputFormatOptions      *InputFormatOptions      `json:"InputFormatOptions,omitempty"`
-	S3BucketSource          *S3BucketSource          `json:"S3BucketSource,omitempty"`
-	TableCreationParameters *TableCreationParameters `json:"TableCreationParameters,omitempty"`
+	S3BucketSource          *S3BucketSource          `json:"S3BucketSource,omitzero"`
+	TableCreationParameters *TableCreationParameters `json:"TableCreationParameters,omitzero"`
 }
 
 // ImportTableOutput is the Smithy shape com.amazonaws.dynamodb#ImportTableOutput.
 type ImportTableOutput struct {
-	ImportTableDescription *ImportTableDescription `json:"ImportTableDescription,omitempty"`
+	ImportTableDescription *ImportTableDescription `json:"ImportTableDescription,omitzero"`
 }
 
 // IncrementalExportSpecification is the Smithy shape com.amazonaws.dynamodb#IncrementalExportSpecification.
@@ -1028,8 +1028,8 @@ type InputFormatOptions struct {
 // InputS3Configuration is the Smithy shape com.amazonaws.dynamodb#InputS3Configuration.
 type InputS3Configuration struct {
 	InputCompressionType string `json:"InputCompressionType,omitempty"`
-	InputFormat          string `json:"InputFormat,omitempty"`
-	S3Bucket             string `json:"S3Bucket,omitempty"`
+	InputFormat          string `json:"InputFormat"`
+	S3Bucket             string `json:"S3Bucket"`
 	S3BucketOwner        string `json:"S3BucketOwner,omitempty"`
 	S3KeyPrefix          string `json:"S3KeyPrefix,omitempty"`
 }
@@ -1072,8 +1072,8 @@ type ItemResponse struct {
 
 // KeySchemaElement is the Smithy shape com.amazonaws.dynamodb#KeySchemaElement.
 type KeySchemaElement struct {
-	AttributeName string `json:"AttributeName,omitempty"`
-	KeyType       string `json:"KeyType,omitempty"`
+	AttributeName string `json:"AttributeName"`
+	KeyType       string `json:"KeyType"`
 }
 
 // KeysAndAttributes is the Smithy shape com.amazonaws.dynamodb#KeysAndAttributes.
@@ -1081,7 +1081,7 @@ type KeysAndAttributes struct {
 	AttributesToGet          []string                    `json:"AttributesToGet,omitempty"`
 	ConsistentRead           *bool                       `json:"ConsistentRead,omitempty"`
 	ExpressionAttributeNames map[string]string           `json:"ExpressionAttributeNames,omitempty"`
-	Keys                     []map[string]AttributeValue `json:"Keys,omitempty"`
+	Keys                     []map[string]AttributeValue `json:"Keys,omitzero"`
 	ProjectionExpression     string                      `json:"ProjectionExpression,omitempty"`
 }
 
@@ -1096,8 +1096,8 @@ type KinesisDataStreamDestination struct {
 // KinesisStreamingDestinationInput is the Smithy shape com.amazonaws.dynamodb#KinesisStreamingDestinationInput.
 type KinesisStreamingDestinationInput struct {
 	EnableKinesisStreamingConfiguration *EnableKinesisStreamingConfiguration `json:"EnableKinesisStreamingConfiguration,omitempty"`
-	StreamArn                           string                               `json:"StreamArn,omitempty"`
-	TableName                           string                               `json:"TableName,omitempty"`
+	StreamArn                           string                               `json:"StreamArn"`
+	TableName                           string                               `json:"TableName"`
 }
 
 // KinesisStreamingDestinationOutput is the Smithy shape com.amazonaws.dynamodb#KinesisStreamingDestinationOutput.
@@ -1208,7 +1208,7 @@ type ListTablesOutput struct {
 // ListTagsOfResourceInput is the Smithy shape com.amazonaws.dynamodb#ListTagsOfResourceInput.
 type ListTagsOfResourceInput struct {
 	NextToken   string `json:"NextToken,omitempty"`
-	ResourceArn string `json:"ResourceArn,omitempty"`
+	ResourceArn string `json:"ResourceArn"`
 }
 
 // ListTagsOfResourceOutput is the Smithy shape com.amazonaws.dynamodb#ListTagsOfResourceOutput.
@@ -1219,9 +1219,9 @@ type ListTagsOfResourceOutput struct {
 
 // LocalSecondaryIndex is the Smithy shape com.amazonaws.dynamodb#LocalSecondaryIndex.
 type LocalSecondaryIndex struct {
-	IndexName  string             `json:"IndexName,omitempty"`
-	KeySchema  []KeySchemaElement `json:"KeySchema,omitempty"`
-	Projection *Projection        `json:"Projection,omitempty"`
+	IndexName  string             `json:"IndexName"`
+	KeySchema  []KeySchemaElement `json:"KeySchema,omitzero"`
+	Projection *Projection        `json:"Projection,omitzero"`
 }
 
 // LocalSecondaryIndexDescription is the Smithy shape com.amazonaws.dynamodb#LocalSecondaryIndexDescription.
@@ -1254,7 +1254,7 @@ type OnDemandThroughputOverride struct {
 
 // OutputS3Configuration is the Smithy shape com.amazonaws.dynamodb#OutputS3Configuration.
 type OutputS3Configuration struct {
-	OutputType     []string `json:"OutputType,omitempty"`
+	OutputType     []string `json:"OutputType,omitzero"`
 	S3Bucket       string   `json:"S3Bucket,omitempty"`
 	S3BucketOwner  string   `json:"S3BucketOwner,omitempty"`
 	S3KeyPrefix    string   `json:"S3KeyPrefix,omitempty"`
@@ -1266,7 +1266,7 @@ type OutputS3Configuration struct {
 type ParameterizedStatement struct {
 	Parameters                          []AttributeValue `json:"Parameters,omitempty"`
 	ReturnValuesOnConditionCheckFailure string           `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	Statement                           string           `json:"Statement,omitempty"`
+	Statement                           string           `json:"Statement"`
 }
 
 // PointInTimeRecoveryDescription is the Smithy shape com.amazonaws.dynamodb#PointInTimeRecoveryDescription.
@@ -1279,7 +1279,7 @@ type PointInTimeRecoveryDescription struct {
 
 // PointInTimeRecoverySpecification is the Smithy shape com.amazonaws.dynamodb#PointInTimeRecoverySpecification.
 type PointInTimeRecoverySpecification struct {
-	PointInTimeRecoveryEnabled *bool  `json:"PointInTimeRecoveryEnabled,omitempty"`
+	PointInTimeRecoveryEnabled *bool  `json:"PointInTimeRecoveryEnabled,omitzero"`
 	RecoveryPeriodInDays       *int32 `json:"RecoveryPeriodInDays,omitempty"`
 }
 
@@ -1301,8 +1301,8 @@ type Projection struct {
 
 // ProvisionedThroughput is the Smithy shape com.amazonaws.dynamodb#ProvisionedThroughput.
 type ProvisionedThroughput struct {
-	ReadCapacityUnits  *int64 `json:"ReadCapacityUnits,omitempty"`
-	WriteCapacityUnits *int64 `json:"WriteCapacityUnits,omitempty"`
+	ReadCapacityUnits  *int64 `json:"ReadCapacityUnits,omitzero"`
+	WriteCapacityUnits *int64 `json:"WriteCapacityUnits,omitzero"`
 }
 
 // ProvisionedThroughputDescription is the Smithy shape com.amazonaws.dynamodb#ProvisionedThroughputDescription.
@@ -1330,9 +1330,9 @@ type Put struct {
 	ConditionExpression                 string                    `json:"ConditionExpression,omitempty"`
 	ExpressionAttributeNames            map[string]string         `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue `json:"ExpressionAttributeValues,omitempty"`
-	Item                                map[string]AttributeValue `json:"Item,omitempty"`
+	Item                                map[string]AttributeValue `json:"Item,omitzero"`
 	ReturnValuesOnConditionCheckFailure string                    `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                    `json:"TableName,omitempty"`
+	TableName                           string                    `json:"TableName"`
 }
 
 // PutItemInput is the Smithy shape com.amazonaws.dynamodb#PutItemInput.
@@ -1342,12 +1342,12 @@ type PutItemInput struct {
 	Expected                            map[string]ExpectedAttributeValue `json:"Expected,omitempty"`
 	ExpressionAttributeNames            map[string]string                 `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue         `json:"ExpressionAttributeValues,omitempty"`
-	Item                                map[string]AttributeValue         `json:"Item,omitempty"`
+	Item                                map[string]AttributeValue         `json:"Item,omitzero"`
 	ReturnConsumedCapacity              string                            `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnItemCollectionMetrics         string                            `json:"ReturnItemCollectionMetrics,omitempty"`
 	ReturnValues                        string                            `json:"ReturnValues,omitempty"`
 	ReturnValuesOnConditionCheckFailure string                            `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                            `json:"TableName,omitempty"`
+	TableName                           string                            `json:"TableName"`
 }
 
 // PutItemOutput is the Smithy shape com.amazonaws.dynamodb#PutItemOutput.
@@ -1359,15 +1359,15 @@ type PutItemOutput struct {
 
 // PutRequest is the Smithy shape com.amazonaws.dynamodb#PutRequest.
 type PutRequest struct {
-	Item map[string]AttributeValue `json:"Item,omitempty"`
+	Item map[string]AttributeValue `json:"Item,omitzero"`
 }
 
 // PutResourcePolicyInput is the Smithy shape com.amazonaws.dynamodb#PutResourcePolicyInput.
 type PutResourcePolicyInput struct {
 	ConfirmRemoveSelfResourceAccess *bool  `json:"ConfirmRemoveSelfResourceAccess,omitempty"`
 	ExpectedRevisionId              string `json:"ExpectedRevisionId,omitempty"`
-	Policy                          string `json:"Policy,omitempty"`
-	ResourceArn                     string `json:"ResourceArn,omitempty"`
+	Policy                          string `json:"Policy"`
+	ResourceArn                     string `json:"ResourceArn"`
 }
 
 // PutResourcePolicyOutput is the Smithy shape com.amazonaws.dynamodb#PutResourcePolicyOutput.
@@ -1393,7 +1393,7 @@ type QueryInput struct {
 	ReturnConsumedCapacity    string                    `json:"ReturnConsumedCapacity,omitempty"`
 	ScanIndexForward          *bool                     `json:"ScanIndexForward,omitempty"`
 	Select                    string                    `json:"Select,omitempty"`
-	TableName                 string                    `json:"TableName,omitempty"`
+	TableName                 string                    `json:"TableName"`
 }
 
 // QueryOutput is the Smithy shape com.amazonaws.dynamodb#QueryOutput.
@@ -1426,7 +1426,7 @@ type ReplicaAutoScalingDescription struct {
 
 // ReplicaAutoScalingUpdate is the Smithy shape com.amazonaws.dynamodb#ReplicaAutoScalingUpdate.
 type ReplicaAutoScalingUpdate struct {
-	RegionName                                      string                                         `json:"RegionName,omitempty"`
+	RegionName                                      string                                         `json:"RegionName"`
 	ReplicaGlobalSecondaryIndexUpdates              []ReplicaGlobalSecondaryIndexAutoScalingUpdate `json:"ReplicaGlobalSecondaryIndexUpdates,omitempty"`
 	ReplicaProvisionedReadCapacityAutoScalingUpdate *AutoScalingSettingsUpdate                     `json:"ReplicaProvisionedReadCapacityAutoScalingUpdate,omitempty"`
 }
@@ -1450,7 +1450,7 @@ type ReplicaDescription struct {
 
 // ReplicaGlobalSecondaryIndex is the Smithy shape com.amazonaws.dynamodb#ReplicaGlobalSecondaryIndex.
 type ReplicaGlobalSecondaryIndex struct {
-	IndexName                     string                         `json:"IndexName,omitempty"`
+	IndexName                     string                         `json:"IndexName"`
 	OnDemandThroughputOverride    *OnDemandThroughputOverride    `json:"OnDemandThroughputOverride,omitempty"`
 	ProvisionedThroughputOverride *ProvisionedThroughputOverride `json:"ProvisionedThroughputOverride,omitempty"`
 }
@@ -1479,7 +1479,7 @@ type ReplicaGlobalSecondaryIndexDescription struct {
 
 // ReplicaGlobalSecondaryIndexSettingsDescription is the Smithy shape com.amazonaws.dynamodb#ReplicaGlobalSecondaryIndexSettingsDescription.
 type ReplicaGlobalSecondaryIndexSettingsDescription struct {
-	IndexName                                   string                          `json:"IndexName,omitempty"`
+	IndexName                                   string                          `json:"IndexName"`
 	IndexStatus                                 string                          `json:"IndexStatus,omitempty"`
 	ProvisionedReadCapacityAutoScalingSettings  *AutoScalingSettingsDescription `json:"ProvisionedReadCapacityAutoScalingSettings,omitempty"`
 	ProvisionedReadCapacityUnits                *int64                          `json:"ProvisionedReadCapacityUnits,omitempty"`
@@ -1489,7 +1489,7 @@ type ReplicaGlobalSecondaryIndexSettingsDescription struct {
 
 // ReplicaGlobalSecondaryIndexSettingsUpdate is the Smithy shape com.amazonaws.dynamodb#ReplicaGlobalSecondaryIndexSettingsUpdate.
 type ReplicaGlobalSecondaryIndexSettingsUpdate struct {
-	IndexName                                        string                     `json:"IndexName,omitempty"`
+	IndexName                                        string                     `json:"IndexName"`
 	ProvisionedReadCapacityAutoScalingSettingsUpdate *AutoScalingSettingsUpdate `json:"ProvisionedReadCapacityAutoScalingSettingsUpdate,omitempty"`
 	ProvisionedReadCapacityUnits                     *int64                     `json:"ProvisionedReadCapacityUnits,omitempty"`
 }
@@ -1501,7 +1501,7 @@ type ReplicaNotFoundException struct {
 
 // ReplicaSettingsDescription is the Smithy shape com.amazonaws.dynamodb#ReplicaSettingsDescription.
 type ReplicaSettingsDescription struct {
-	RegionName                                         string                                           `json:"RegionName,omitempty"`
+	RegionName                                         string                                           `json:"RegionName"`
 	ReplicaBillingModeSummary                          *BillingModeSummary                              `json:"ReplicaBillingModeSummary,omitempty"`
 	ReplicaGlobalSecondaryIndexSettings                []ReplicaGlobalSecondaryIndexSettingsDescription `json:"ReplicaGlobalSecondaryIndexSettings,omitempty"`
 	ReplicaProvisionedReadCapacityAutoScalingSettings  *AutoScalingSettingsDescription                  `json:"ReplicaProvisionedReadCapacityAutoScalingSettings,omitempty"`
@@ -1514,7 +1514,7 @@ type ReplicaSettingsDescription struct {
 
 // ReplicaSettingsUpdate is the Smithy shape com.amazonaws.dynamodb#ReplicaSettingsUpdate.
 type ReplicaSettingsUpdate struct {
-	RegionName                                              string                                      `json:"RegionName,omitempty"`
+	RegionName                                              string                                      `json:"RegionName"`
 	ReplicaGlobalSecondaryIndexSettingsUpdate               []ReplicaGlobalSecondaryIndexSettingsUpdate `json:"ReplicaGlobalSecondaryIndexSettingsUpdate,omitempty"`
 	ReplicaProvisionedReadCapacityAutoScalingSettingsUpdate *AutoScalingSettingsUpdate                  `json:"ReplicaProvisionedReadCapacityAutoScalingSettingsUpdate,omitempty"`
 	ReplicaProvisionedReadCapacityUnits                     *int64                                      `json:"ReplicaProvisionedReadCapacityUnits,omitempty"`
@@ -1558,22 +1558,22 @@ type ResourceNotFoundException struct {
 
 // RestoreSummary is the Smithy shape com.amazonaws.dynamodb#RestoreSummary.
 type RestoreSummary struct {
-	RestoreDateTime   *awsjson.Time `json:"RestoreDateTime,omitempty"`
-	RestoreInProgress *bool         `json:"RestoreInProgress,omitempty"`
+	RestoreDateTime   *awsjson.Time `json:"RestoreDateTime,omitzero"`
+	RestoreInProgress *bool         `json:"RestoreInProgress,omitzero"`
 	SourceBackupArn   string        `json:"SourceBackupArn,omitempty"`
 	SourceTableArn    string        `json:"SourceTableArn,omitempty"`
 }
 
 // RestoreTableFromBackupInput is the Smithy shape com.amazonaws.dynamodb#RestoreTableFromBackupInput.
 type RestoreTableFromBackupInput struct {
-	BackupArn                     string                 `json:"BackupArn,omitempty"`
+	BackupArn                     string                 `json:"BackupArn"`
 	BillingModeOverride           string                 `json:"BillingModeOverride,omitempty"`
 	GlobalSecondaryIndexOverride  []GlobalSecondaryIndex `json:"GlobalSecondaryIndexOverride,omitempty"`
 	LocalSecondaryIndexOverride   []LocalSecondaryIndex  `json:"LocalSecondaryIndexOverride,omitempty"`
 	OnDemandThroughputOverride    *OnDemandThroughput    `json:"OnDemandThroughputOverride,omitempty"`
 	ProvisionedThroughputOverride *ProvisionedThroughput `json:"ProvisionedThroughputOverride,omitempty"`
 	SSESpecificationOverride      *SSESpecification      `json:"SSESpecificationOverride,omitempty"`
-	TargetTableName               string                 `json:"TargetTableName,omitempty"`
+	TargetTableName               string                 `json:"TargetTableName"`
 	VectorIndexOverride           []VectorIndex          `json:"VectorIndexOverride,omitempty"`
 }
 
@@ -1593,7 +1593,7 @@ type RestoreTableToPointInTimeInput struct {
 	SSESpecificationOverride      *SSESpecification      `json:"SSESpecificationOverride,omitempty"`
 	SourceTableArn                string                 `json:"SourceTableArn,omitempty"`
 	SourceTableName               string                 `json:"SourceTableName,omitempty"`
-	TargetTableName               string                 `json:"TargetTableName,omitempty"`
+	TargetTableName               string                 `json:"TargetTableName"`
 	UseLatestRestorableTime       *bool                  `json:"UseLatestRestorableTime,omitempty"`
 	VectorIndexOverride           []VectorIndex          `json:"VectorIndexOverride,omitempty"`
 }
@@ -1605,7 +1605,7 @@ type RestoreTableToPointInTimeOutput struct {
 
 // S3BucketSource is the Smithy shape com.amazonaws.dynamodb#S3BucketSource.
 type S3BucketSource struct {
-	S3Bucket      string `json:"S3Bucket,omitempty"`
+	S3Bucket      string `json:"S3Bucket"`
 	S3BucketOwner string `json:"S3BucketOwner,omitempty"`
 	S3KeyPrefix   string `json:"S3KeyPrefix,omitempty"`
 }
@@ -1641,7 +1641,7 @@ type ScanInput struct {
 	ScanFilter                map[string]Condition      `json:"ScanFilter,omitempty"`
 	Segment                   *int32                    `json:"Segment,omitempty"`
 	Select                    string                    `json:"Select,omitempty"`
-	TableName                 string                    `json:"TableName,omitempty"`
+	TableName                 string                    `json:"TableName"`
 	TotalSegments             *int32                    `json:"TotalSegments,omitempty"`
 }
 
@@ -1662,21 +1662,21 @@ type SearchResultItem struct {
 
 // SearchSchemaElement is the Smithy shape com.amazonaws.dynamodb#SearchSchemaElement.
 type SearchSchemaElement struct {
-	AttributeName           string `json:"AttributeName,omitempty"`
-	SearchSchemaElementType string `json:"SearchSchemaElementType,omitempty"`
+	AttributeName           string `json:"AttributeName"`
+	SearchSchemaElementType string `json:"SearchSchemaElementType"`
 }
 
 // SearchVectorsInput is the Smithy shape com.amazonaws.dynamodb#SearchVectorsInput.
 type SearchVectorsInput struct {
 	ExpressionAttributeNames  map[string]string         `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues map[string]AttributeValue `json:"ExpressionAttributeValues,omitempty"`
-	IndexName                 string                    `json:"IndexName,omitempty"`
+	IndexName                 string                    `json:"IndexName"`
 	ProjectionExpression      string                    `json:"ProjectionExpression,omitempty"`
 	ReturnConsumedCapacity    string                    `json:"ReturnConsumedCapacity,omitempty"`
 	SearchConditionExpression string                    `json:"SearchConditionExpression,omitempty"`
-	SearchVector              []AttributeValue          `json:"SearchVector,omitempty"`
-	TableName                 string                    `json:"TableName,omitempty"`
-	TopK                      *int32                    `json:"TopK,omitempty"`
+	SearchVector              []AttributeValue          `json:"SearchVector,omitzero"`
+	TableName                 string                    `json:"TableName"`
+	TopK                      *int32                    `json:"TopK,omitzero"`
 }
 
 // SearchVectorsOutput is the Smithy shape com.amazonaws.dynamodb#SearchVectorsOutput.
@@ -1689,13 +1689,13 @@ type SearchVectorsOutput struct {
 type SourceTableDetails struct {
 	BillingMode           string                 `json:"BillingMode,omitempty"`
 	ItemCount             *int64                 `json:"ItemCount,omitempty"`
-	KeySchema             []KeySchemaElement     `json:"KeySchema,omitempty"`
+	KeySchema             []KeySchemaElement     `json:"KeySchema,omitzero"`
 	OnDemandThroughput    *OnDemandThroughput    `json:"OnDemandThroughput,omitempty"`
-	ProvisionedThroughput *ProvisionedThroughput `json:"ProvisionedThroughput,omitempty"`
+	ProvisionedThroughput *ProvisionedThroughput `json:"ProvisionedThroughput,omitzero"`
 	TableArn              string                 `json:"TableArn,omitempty"`
-	TableCreationDateTime *awsjson.Time          `json:"TableCreationDateTime,omitempty"`
-	TableId               string                 `json:"TableId,omitempty"`
-	TableName             string                 `json:"TableName,omitempty"`
+	TableCreationDateTime *awsjson.Time          `json:"TableCreationDateTime,omitzero"`
+	TableId               string                 `json:"TableId"`
+	TableName             string                 `json:"TableName"`
 	TableSizeBytes        *int64                 `json:"TableSizeBytes,omitempty"`
 }
 
@@ -1712,21 +1712,21 @@ type SourceTableFeatureDetails struct {
 // StartBulkPutItemsInput is the Smithy shape com.amazonaws.dynamodb#StartBulkPutItemsInput.
 type StartBulkPutItemsInput struct {
 	ClientToken           string                 `json:"ClientToken,omitempty"`
-	InputS3Configuration  *InputS3Configuration  `json:"InputS3Configuration,omitempty"`
+	InputS3Configuration  *InputS3Configuration  `json:"InputS3Configuration,omitzero"`
 	MaxWriteRequestUnits  *int64                 `json:"MaxWriteRequestUnits,omitempty"`
-	OutputS3Configuration *OutputS3Configuration `json:"OutputS3Configuration,omitempty"`
+	OutputS3Configuration *OutputS3Configuration `json:"OutputS3Configuration,omitzero"`
 	PerformanceTier       string                 `json:"PerformanceTier,omitempty"`
-	TableName             string                 `json:"TableName,omitempty"`
+	TableName             string                 `json:"TableName"`
 }
 
 // StartBulkPutItemsOutput is the Smithy shape com.amazonaws.dynamodb#StartBulkPutItemsOutput.
 type StartBulkPutItemsOutput struct {
-	BulkOperationDescription *BulkOperationDescription `json:"BulkOperationDescription,omitempty"`
+	BulkOperationDescription *BulkOperationDescription `json:"BulkOperationDescription,omitzero"`
 }
 
 // StreamSpecification is the Smithy shape com.amazonaws.dynamodb#StreamSpecification.
 type StreamSpecification struct {
-	StreamEnabled  *bool  `json:"StreamEnabled,omitempty"`
+	StreamEnabled  *bool  `json:"StreamEnabled,omitzero"`
 	StreamViewType string `json:"StreamViewType,omitempty"`
 }
 
@@ -1750,14 +1750,14 @@ type TableClassSummary struct {
 
 // TableCreationParameters is the Smithy shape com.amazonaws.dynamodb#TableCreationParameters.
 type TableCreationParameters struct {
-	AttributeDefinitions   []AttributeDefinition  `json:"AttributeDefinitions,omitempty"`
+	AttributeDefinitions   []AttributeDefinition  `json:"AttributeDefinitions,omitzero"`
 	BillingMode            string                 `json:"BillingMode,omitempty"`
 	GlobalSecondaryIndexes []GlobalSecondaryIndex `json:"GlobalSecondaryIndexes,omitempty"`
-	KeySchema              []KeySchemaElement     `json:"KeySchema,omitempty"`
+	KeySchema              []KeySchemaElement     `json:"KeySchema,omitzero"`
 	OnDemandThroughput     *OnDemandThroughput    `json:"OnDemandThroughput,omitempty"`
 	ProvisionedThroughput  *ProvisionedThroughput `json:"ProvisionedThroughput,omitempty"`
 	SSESpecification       *SSESpecification      `json:"SSESpecification,omitempty"`
-	TableName              string                 `json:"TableName,omitempty"`
+	TableName              string                 `json:"TableName"`
 	VectorIndexes          []VectorIndex          `json:"VectorIndexes,omitempty"`
 }
 
@@ -1814,14 +1814,14 @@ type TableWarmThroughputDescription struct {
 
 // Tag is the Smithy shape com.amazonaws.dynamodb#Tag.
 type Tag struct {
-	Key   string `json:"Key,omitempty"`
-	Value string `json:"Value,omitempty"`
+	Key   string `json:"Key"`
+	Value string `json:"Value"`
 }
 
 // TagResourceInput is the Smithy shape com.amazonaws.dynamodb#TagResourceInput.
 type TagResourceInput struct {
-	ResourceArn string `json:"ResourceArn,omitempty"`
-	Tags        []Tag  `json:"Tags,omitempty"`
+	ResourceArn string `json:"ResourceArn"`
+	Tags        []Tag  `json:"Tags,omitzero"`
 }
 
 // ThrottlingException is the Smithy shape com.amazonaws.dynamodb#ThrottlingException.
@@ -1844,19 +1844,19 @@ type TimeToLiveDescription struct {
 
 // TimeToLiveSpecification is the Smithy shape com.amazonaws.dynamodb#TimeToLiveSpecification.
 type TimeToLiveSpecification struct {
-	AttributeName string `json:"AttributeName,omitempty"`
-	Enabled       *bool  `json:"Enabled,omitempty"`
+	AttributeName string `json:"AttributeName"`
+	Enabled       *bool  `json:"Enabled,omitzero"`
 }
 
 // TransactGetItem is the Smithy shape com.amazonaws.dynamodb#TransactGetItem.
 type TransactGetItem struct {
-	Get *Get `json:"Get,omitempty"`
+	Get *Get `json:"Get,omitzero"`
 }
 
 // TransactGetItemsInput is the Smithy shape com.amazonaws.dynamodb#TransactGetItemsInput.
 type TransactGetItemsInput struct {
 	ReturnConsumedCapacity string            `json:"ReturnConsumedCapacity,omitempty"`
-	TransactItems          []TransactGetItem `json:"TransactItems,omitempty"`
+	TransactItems          []TransactGetItem `json:"TransactItems,omitzero"`
 }
 
 // TransactGetItemsOutput is the Smithy shape com.amazonaws.dynamodb#TransactGetItemsOutput.
@@ -1878,7 +1878,7 @@ type TransactWriteItemsInput struct {
 	ClientRequestToken          string              `json:"ClientRequestToken,omitempty"`
 	ReturnConsumedCapacity      string              `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnItemCollectionMetrics string              `json:"ReturnItemCollectionMetrics,omitempty"`
-	TransactItems               []TransactWriteItem `json:"TransactItems,omitempty"`
+	TransactItems               []TransactWriteItem `json:"TransactItems,omitzero"`
 }
 
 // TransactWriteItemsOutput is the Smithy shape com.amazonaws.dynamodb#TransactWriteItemsOutput.
@@ -1905,8 +1905,8 @@ type TransactionInProgressException struct {
 
 // UntagResourceInput is the Smithy shape com.amazonaws.dynamodb#UntagResourceInput.
 type UntagResourceInput struct {
-	ResourceArn string   `json:"ResourceArn,omitempty"`
-	TagKeys     []string `json:"TagKeys,omitempty"`
+	ResourceArn string   `json:"ResourceArn"`
+	TagKeys     []string `json:"TagKeys,omitzero"`
 }
 
 // Update is the Smithy shape com.amazonaws.dynamodb#Update.
@@ -1914,16 +1914,16 @@ type Update struct {
 	ConditionExpression                 string                    `json:"ConditionExpression,omitempty"`
 	ExpressionAttributeNames            map[string]string         `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue `json:"ExpressionAttributeValues,omitempty"`
-	Key                                 map[string]AttributeValue `json:"Key,omitempty"`
+	Key                                 map[string]AttributeValue `json:"Key,omitzero"`
 	ReturnValuesOnConditionCheckFailure string                    `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                    `json:"TableName,omitempty"`
-	UpdateExpression                    string                    `json:"UpdateExpression,omitempty"`
+	TableName                           string                    `json:"TableName"`
+	UpdateExpression                    string                    `json:"UpdateExpression"`
 }
 
 // UpdateContinuousBackupsInput is the Smithy shape com.amazonaws.dynamodb#UpdateContinuousBackupsInput.
 type UpdateContinuousBackupsInput struct {
-	PointInTimeRecoverySpecification *PointInTimeRecoverySpecification `json:"PointInTimeRecoverySpecification,omitempty"`
-	TableName                        string                            `json:"TableName,omitempty"`
+	PointInTimeRecoverySpecification *PointInTimeRecoverySpecification `json:"PointInTimeRecoverySpecification,omitzero"`
+	TableName                        string                            `json:"TableName"`
 }
 
 // UpdateContinuousBackupsOutput is the Smithy shape com.amazonaws.dynamodb#UpdateContinuousBackupsOutput.
@@ -1933,10 +1933,10 @@ type UpdateContinuousBackupsOutput struct {
 
 // UpdateContributorInsightsInput is the Smithy shape com.amazonaws.dynamodb#UpdateContributorInsightsInput.
 type UpdateContributorInsightsInput struct {
-	ContributorInsightsAction string `json:"ContributorInsightsAction,omitempty"`
+	ContributorInsightsAction string `json:"ContributorInsightsAction"`
 	ContributorInsightsMode   string `json:"ContributorInsightsMode,omitempty"`
 	IndexName                 string `json:"IndexName,omitempty"`
-	TableName                 string `json:"TableName,omitempty"`
+	TableName                 string `json:"TableName"`
 }
 
 // UpdateContributorInsightsOutput is the Smithy shape com.amazonaws.dynamodb#UpdateContributorInsightsOutput.
@@ -1949,7 +1949,7 @@ type UpdateContributorInsightsOutput struct {
 
 // UpdateGlobalSecondaryIndexAction is the Smithy shape com.amazonaws.dynamodb#UpdateGlobalSecondaryIndexAction.
 type UpdateGlobalSecondaryIndexAction struct {
-	IndexName             string                 `json:"IndexName,omitempty"`
+	IndexName             string                 `json:"IndexName"`
 	OnDemandThroughput    *OnDemandThroughput    `json:"OnDemandThroughput,omitempty"`
 	ProvisionedThroughput *ProvisionedThroughput `json:"ProvisionedThroughput,omitempty"`
 	WarmThroughput        *WarmThroughput        `json:"WarmThroughput,omitempty"`
@@ -1957,8 +1957,8 @@ type UpdateGlobalSecondaryIndexAction struct {
 
 // UpdateGlobalTableInput is the Smithy shape com.amazonaws.dynamodb#UpdateGlobalTableInput.
 type UpdateGlobalTableInput struct {
-	GlobalTableName string          `json:"GlobalTableName,omitempty"`
-	ReplicaUpdates  []ReplicaUpdate `json:"ReplicaUpdates,omitempty"`
+	GlobalTableName string          `json:"GlobalTableName"`
+	ReplicaUpdates  []ReplicaUpdate `json:"ReplicaUpdates,omitzero"`
 }
 
 // UpdateGlobalTableOutput is the Smithy shape com.amazonaws.dynamodb#UpdateGlobalTableOutput.
@@ -1970,7 +1970,7 @@ type UpdateGlobalTableOutput struct {
 type UpdateGlobalTableSettingsInput struct {
 	GlobalTableBillingMode                                       string                                          `json:"GlobalTableBillingMode,omitempty"`
 	GlobalTableGlobalSecondaryIndexSettingsUpdate                []GlobalTableGlobalSecondaryIndexSettingsUpdate `json:"GlobalTableGlobalSecondaryIndexSettingsUpdate,omitempty"`
-	GlobalTableName                                              string                                          `json:"GlobalTableName,omitempty"`
+	GlobalTableName                                              string                                          `json:"GlobalTableName"`
 	GlobalTableProvisionedWriteCapacityAutoScalingSettingsUpdate *AutoScalingSettingsUpdate                      `json:"GlobalTableProvisionedWriteCapacityAutoScalingSettingsUpdate,omitempty"`
 	GlobalTableProvisionedWriteCapacityUnits                     *int64                                          `json:"GlobalTableProvisionedWriteCapacityUnits,omitempty"`
 	ReplicaSettingsUpdate                                        []ReplicaSettingsUpdate                         `json:"ReplicaSettingsUpdate,omitempty"`
@@ -1990,12 +1990,12 @@ type UpdateItemInput struct {
 	Expected                            map[string]ExpectedAttributeValue `json:"Expected,omitempty"`
 	ExpressionAttributeNames            map[string]string                 `json:"ExpressionAttributeNames,omitempty"`
 	ExpressionAttributeValues           map[string]AttributeValue         `json:"ExpressionAttributeValues,omitempty"`
-	Key                                 map[string]AttributeValue         `json:"Key,omitempty"`
+	Key                                 map[string]AttributeValue         `json:"Key,omitzero"`
 	ReturnConsumedCapacity              string                            `json:"ReturnConsumedCapacity,omitempty"`
 	ReturnItemCollectionMetrics         string                            `json:"ReturnItemCollectionMetrics,omitempty"`
 	ReturnValues                        string                            `json:"ReturnValues,omitempty"`
 	ReturnValuesOnConditionCheckFailure string                            `json:"ReturnValuesOnConditionCheckFailure,omitempty"`
-	TableName                           string                            `json:"TableName,omitempty"`
+	TableName                           string                            `json:"TableName"`
 	UpdateExpression                    string                            `json:"UpdateExpression,omitempty"`
 }
 
@@ -2013,8 +2013,8 @@ type UpdateKinesisStreamingConfiguration struct {
 
 // UpdateKinesisStreamingDestinationInput is the Smithy shape com.amazonaws.dynamodb#UpdateKinesisStreamingDestinationInput.
 type UpdateKinesisStreamingDestinationInput struct {
-	StreamArn                           string                               `json:"StreamArn,omitempty"`
-	TableName                           string                               `json:"TableName,omitempty"`
+	StreamArn                           string                               `json:"StreamArn"`
+	TableName                           string                               `json:"TableName"`
 	UpdateKinesisStreamingConfiguration *UpdateKinesisStreamingConfiguration `json:"UpdateKinesisStreamingConfiguration,omitempty"`
 }
 
@@ -2032,7 +2032,7 @@ type UpdateReplicationGroupMemberAction struct {
 	KMSMasterKeyId                string                         `json:"KMSMasterKeyId,omitempty"`
 	OnDemandThroughputOverride    *OnDemandThroughputOverride    `json:"OnDemandThroughputOverride,omitempty"`
 	ProvisionedThroughputOverride *ProvisionedThroughputOverride `json:"ProvisionedThroughputOverride,omitempty"`
-	RegionName                    string                         `json:"RegionName,omitempty"`
+	RegionName                    string                         `json:"RegionName"`
 	TableClassOverride            string                         `json:"TableClassOverride,omitempty"`
 }
 
@@ -2052,7 +2052,7 @@ type UpdateTableInput struct {
 	SSESpecification                   *SSESpecification               `json:"SSESpecification,omitempty"`
 	StreamSpecification                *StreamSpecification            `json:"StreamSpecification,omitempty"`
 	TableClass                         string                          `json:"TableClass,omitempty"`
-	TableName                          string                          `json:"TableName,omitempty"`
+	TableName                          string                          `json:"TableName"`
 	VectorIndexUpdates                 []VectorIndexUpdate             `json:"VectorIndexUpdates,omitempty"`
 	WarmThroughput                     *WarmThroughput                 `json:"WarmThroughput,omitempty"`
 }
@@ -2067,7 +2067,7 @@ type UpdateTableReplicaAutoScalingInput struct {
 	GlobalSecondaryIndexUpdates               []GlobalSecondaryIndexAutoScalingUpdate `json:"GlobalSecondaryIndexUpdates,omitempty"`
 	ProvisionedWriteCapacityAutoScalingUpdate *AutoScalingSettingsUpdate              `json:"ProvisionedWriteCapacityAutoScalingUpdate,omitempty"`
 	ReplicaUpdates                            []ReplicaAutoScalingUpdate              `json:"ReplicaUpdates,omitempty"`
-	TableName                                 string                                  `json:"TableName,omitempty"`
+	TableName                                 string                                  `json:"TableName"`
 }
 
 // UpdateTableReplicaAutoScalingOutput is the Smithy shape com.amazonaws.dynamodb#UpdateTableReplicaAutoScalingOutput.
@@ -2077,8 +2077,8 @@ type UpdateTableReplicaAutoScalingOutput struct {
 
 // UpdateTimeToLiveInput is the Smithy shape com.amazonaws.dynamodb#UpdateTimeToLiveInput.
 type UpdateTimeToLiveInput struct {
-	TableName               string                   `json:"TableName,omitempty"`
-	TimeToLiveSpecification *TimeToLiveSpecification `json:"TimeToLiveSpecification,omitempty"`
+	TableName               string                   `json:"TableName"`
+	TimeToLiveSpecification *TimeToLiveSpecification `json:"TimeToLiveSpecification,omitzero"`
 }
 
 // UpdateTimeToLiveOutput is the Smithy shape com.amazonaws.dynamodb#UpdateTimeToLiveOutput.
@@ -2088,7 +2088,7 @@ type UpdateTimeToLiveOutput struct {
 
 // VectorAttributeDefinition is the Smithy shape com.amazonaws.dynamodb#VectorAttributeDefinition.
 type VectorAttributeDefinition struct {
-	AttributeName string `json:"AttributeName,omitempty"`
+	AttributeName string `json:"AttributeName"`
 }
 
 // VectorCapacity is the Smithy shape com.amazonaws.dynamodb#VectorCapacity.
@@ -2099,12 +2099,12 @@ type VectorCapacity struct {
 
 // VectorIndex is the Smithy shape com.amazonaws.dynamodb#VectorIndex.
 type VectorIndex struct {
-	Dimensions       *int64                     `json:"Dimensions,omitempty"`
-	DistanceFunction string                     `json:"DistanceFunction,omitempty"`
-	IndexName        string                     `json:"IndexName,omitempty"`
-	Projection       *Projection                `json:"Projection,omitempty"`
+	Dimensions       *int64                     `json:"Dimensions,omitzero"`
+	DistanceFunction string                     `json:"DistanceFunction"`
+	IndexName        string                     `json:"IndexName"`
+	Projection       *Projection                `json:"Projection,omitzero"`
 	SearchSchema     []SearchSchemaElement      `json:"SearchSchema,omitempty"`
-	VectorAttribute  *VectorAttributeDefinition `json:"VectorAttribute,omitempty"`
+	VectorAttribute  *VectorAttributeDefinition `json:"VectorAttribute,omitzero"`
 }
 
 // VectorIndexDescription is the Smithy shape com.amazonaws.dynamodb#VectorIndexDescription.

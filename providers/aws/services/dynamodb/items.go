@@ -41,8 +41,8 @@ func decodeItem(raw string) attr.Item {
 // indexEntries has computed and checked.
 func save(ctx context.Context, x execer, t table, k itemKey, item attr.Item, entries []entry) error {
 	raw, _ := json.Marshal(item) // Attribute values always encode.
-	_, err := x.ExecContext(ctx, `INSERT OR REPLACE INTO items (table_id, hk, rk, segment, size, item) VALUES (?, ?, ?, ?, ?, ?)`,
-		t.rowID, k.hk, k.rk, segmentOf(k.hk), attr.ItemSize(item), string(raw))
+	_, err := x.ExecContext(ctx, `INSERT OR REPLACE INTO items (table_id, hk, rk, segment, size, item, expires) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		t.rowID, k.hk, k.rk, segmentOf(k.hk), attr.ItemSize(item), string(raw), expiresAt(t.ttl, item))
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,8 @@ func writeUnits(old, item attr.Item) float64 {
 
 // PutItem stores an item, replacing any item with the same key, if the condition holds.
 func (s *Service) PutItem(ctx context.Context, in *gen.PutItemInput) (*gen.PutItemOutput, error) {
-	if err := legacy(in.Expected != nil || in.ConditionalOperator != ""); err != nil {
+	if err := translateLegacy(legacyIn{expected: in.Expected, conditionalOperator: in.ConditionalOperator},
+		exprOut{condition: &in.ConditionExpression, names: &in.ExpressionAttributeNames, values: &in.ExpressionAttributeValues}); err != nil {
 		return nil, err
 	}
 	if err := checkWriteOptions(in.ReturnValues, in.ReturnValuesOnConditionCheckFailure, in.ReturnConsumedCapacity, "NONE", "ALL_OLD"); err != nil {
@@ -263,7 +264,7 @@ func (s *Service) PutItem(ctx context.Context, in *gen.PutItemInput) (*gen.PutIt
 
 // GetItem returns an item, or nothing if there's no item with the key.
 func (s *Service) GetItem(ctx context.Context, in *gen.GetItemInput) (*gen.GetItemOutput, error) {
-	if err := legacy(in.AttributesToGet != nil); err != nil {
+	if err := translateLegacy(legacyIn{attributesToGet: in.AttributesToGet}, exprOut{projection: &in.ProjectionExpression, names: &in.ExpressionAttributeNames}); err != nil {
 		return nil, err
 	}
 	if err := checkCapacityMode(in.ReturnConsumedCapacity); err != nil {
@@ -326,7 +327,8 @@ func (g *getAction) read(ctx context.Context, q querier) (attr.Item, error) {
 
 // DeleteItem deletes an item, if the condition holds. Deleting a missing item succeeds.
 func (s *Service) DeleteItem(ctx context.Context, in *gen.DeleteItemInput) (*gen.DeleteItemOutput, error) {
-	if err := legacy(in.Expected != nil || in.ConditionalOperator != ""); err != nil {
+	if err := translateLegacy(legacyIn{expected: in.Expected, conditionalOperator: in.ConditionalOperator},
+		exprOut{condition: &in.ConditionExpression, names: &in.ExpressionAttributeNames, values: &in.ExpressionAttributeValues}); err != nil {
 		return nil, err
 	}
 	if err := checkWriteOptions(in.ReturnValues, in.ReturnValuesOnConditionCheckFailure, in.ReturnConsumedCapacity, "NONE", "ALL_OLD"); err != nil {
@@ -351,7 +353,8 @@ func (s *Service) DeleteItem(ctx context.Context, in *gen.DeleteItemInput) (*gen
 
 // UpdateItem changes an item, creating it if it doesn't exist, if the condition holds.
 func (s *Service) UpdateItem(ctx context.Context, in *gen.UpdateItemInput) (*gen.UpdateItemOutput, error) {
-	if err := legacy(in.Expected != nil || in.ConditionalOperator != "" || in.AttributeUpdates != nil); err != nil {
+	if err := translateLegacy(legacyIn{expected: in.Expected, conditionalOperator: in.ConditionalOperator, attributeUpdates: in.AttributeUpdates},
+		exprOut{condition: &in.ConditionExpression, update: &in.UpdateExpression, names: &in.ExpressionAttributeNames, values: &in.ExpressionAttributeValues}); err != nil {
 		return nil, err
 	}
 	if err := checkWriteOptions(in.ReturnValues, in.ReturnValuesOnConditionCheckFailure, in.ReturnConsumedCapacity,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -376,5 +377,52 @@ func TestSDKDynamoDBBatchesAndTransactions(t *testing.T) {
 	var failed *ddbtypes.ConditionalCheckFailedException
 	if !errors.As(err, &failed) || failed.Item["customer"].(*ddbtypes.AttributeValueMemberS).Value != "c2" {
 		t.Fatalf("PutItem = %v", err)
+	}
+}
+
+func TestSDKDynamoDBTimeToLiveTagsAndLimits(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	_, err := c.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{TableName: aws.String("orders"),
+		TimeToLiveSpecification: &ddbtypes.TimeToLiveSpecification{AttributeName: aws.String("expires"), Enabled: aws.Bool(true)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ttl, err := c.DescribeTimeToLive(ctx, &dynamodb.DescribeTimeToLiveInput{TableName: aws.String("orders")})
+	if err != nil || ttl.TimeToLiveDescription.TimeToLiveStatus != ddbtypes.TimeToLiveStatusEnabled {
+		t.Fatalf("DescribeTimeToLive = %+v, %v", ttl, err)
+	}
+
+	arn := aws.String("arn:aws:dynamodb:us-east-1:000000000000:table/orders")
+	if _, err := c.TagResource(ctx, &dynamodb.TagResourceInput{ResourceArn: arn, Tags: []ddbtypes.Tag{{Key: aws.String("team"), Value: aws.String("core")}, {Key: aws.String("empty"), Value: aws.String("")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UntagResource(ctx, &dynamodb.UntagResourceInput{ResourceArn: arn, TagKeys: []string{"team"}}); err != nil {
+		t.Fatal(err)
+	}
+	tags, err := c.ListTagsOfResource(ctx, &dynamodb.ListTagsOfResourceInput{ResourceArn: arn})
+	if err != nil || len(tags.Tags) != 1 || *tags.Tags[0].Key != "empty" || tags.Tags[0].Value == nil || *tags.Tags[0].Value != "" {
+		t.Fatalf("ListTagsOfResource = %+v, %v", tags, err)
+	}
+
+	limits, err := c.DescribeLimits(ctx, &dynamodb.DescribeLimitsInput{})
+	if err != nil || *limits.TableMaxReadCapacityUnits != 40000 {
+		t.Fatalf("DescribeLimits = %+v, %v", limits, err)
+	}
+	endpoints, err := c.DescribeEndpoints(ctx, &dynamodb.DescribeEndpointsInput{})
+	if err != nil || len(endpoints.Endpoints) != 1 || !strings.HasPrefix(nx.Endpoint, "http://"+*endpoints.Endpoints[0].Address) {
+		t.Fatalf("DescribeEndpoints = %+v, %v", endpoints, err)
+	}
+
+	// The legacy parameters work through the SDK too.
+	if _, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: map[string]ddbtypes.AttributeValue{"customer": s("c1"), "order": n("1")},
+		Expected: map[string]ddbtypes.ExpectedAttributeValue{"customer": {Exists: aws.Bool(false)}}}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := c.Query(ctx, &dynamodb.QueryInput{TableName: aws.String("orders"), KeyConditions: map[string]ddbtypes.Condition{
+		"customer": {ComparisonOperator: ddbtypes.ComparisonOperatorEq, AttributeValueList: []ddbtypes.AttributeValue{s("c1")}}}})
+	if err != nil || q.Count != 1 {
+		t.Fatalf("legacy Query = %+v, %v", q, err)
 	}
 }

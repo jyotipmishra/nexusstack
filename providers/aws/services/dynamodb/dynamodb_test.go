@@ -15,14 +15,17 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 )
 
 type env struct {
-	s   *Service
-	ctx context.Context
+	s     *Service
+	ctx   context.Context
+	clock *clock.Fake
+	sched *scheduler.Scheduler
 }
 
 func principal(account, region string) kernel.Principal {
@@ -35,10 +38,11 @@ func newEnv(t testing.TB) *env {
 	t.Cleanup(func() { _ = m.Close() })
 	s := New()
 	fake := clock.NewFake(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake}); err != nil {
+	sched := scheduler.New(scheduler.DefaultOptions(fake))
+	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: sched}); err != nil {
 		t.Fatal(err)
 	}
-	return &env{s: s, ctx: kernel.WithPrincipal(context.Background(), principal("111", "us-east-1"))}
+	return &env{s: s, ctx: kernel.WithPrincipal(context.Background(), principal("111", "us-east-1")), clock: fake, sched: sched}
 }
 
 // decode builds a request from DynamoDB JSON, so tests read like the API documentation.
@@ -161,7 +165,7 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ProvisionedThroughput":{"ReadCapacityUnits":1,"WriteCapacityUnits":1}}`, validationError, "Neither ReadCapacityUnits"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"BillingMode":"FREE"}`, validationError, "billingMode"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, notImplemented, "Streams"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"k","Value":"v"}]}`, notImplemented, "tags"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"aws:k","Value":"v"}]}`, validationError, "reserved prefix aws:"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, notImplemented, "Resource policies"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSourceArn":"arn"}`, notImplemented, "Global tables"},

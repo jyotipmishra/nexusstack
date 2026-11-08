@@ -2,7 +2,7 @@
   "operations": {
     "BatchGetItem": {
       "level": "partial",
-      "gaps": "UnprocessedKeys is always empty, because the 16 MB response limit isn't applied. The legacy AttributesToGet parameter is rejected.",
+      "gaps": "UnprocessedKeys is always empty, because the 16 MB response limit isn't applied.",
       "sdkTests": [
         "TestSDKDynamoDBBatchesAndTransactions"
       ],
@@ -22,7 +22,7 @@
     },
     "CreateTable": {
       "level": "partial",
-      "gaps": "Tables and indexes are active at once. Streams, tags, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Tables and indexes are active at once. Streams, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBTables"
       ],
@@ -32,7 +32,7 @@
     },
     "DeleteItem": {
       "level": "partial",
-      "gaps": "The legacy Expected and ConditionalOperator parameters are rejected.",
+      "gaps": "Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBItems"
       ],
@@ -50,6 +50,26 @@
         "TestDeleteTable"
       ]
     },
+    "DescribeEndpoints": {
+      "level": "partial",
+      "gaps": "Returns the address the client used, so endpoint discovery stays on this instance.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestLimitsAndEndpoints"
+      ]
+    },
+    "DescribeLimits": {
+      "level": "partial",
+      "gaps": "Returns AWS's default quotas, which aren't enforced locally.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestLimitsAndEndpoints"
+      ]
+    },
     "DescribeTable": {
       "level": "partial",
       "gaps": "Item count and size are exact and current, where AWS updates them about every six hours.",
@@ -60,9 +80,19 @@
         "TestCreateAndDescribeTable"
       ]
     },
+    "DescribeTimeToLive": {
+      "level": "partial",
+      "gaps": "Never reports the ENABLING or DISABLING states, because changes take effect at once.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestDescribeAndValidateTimeToLive"
+      ]
+    },
     "GetItem": {
       "level": "partial",
-      "gaps": "The legacy AttributesToGet parameter is rejected. Reserved words in expressions aren't rejected.",
+      "gaps": "Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBItems"
       ],
@@ -80,9 +110,19 @@
         "TestListTables"
       ]
     },
+    "ListTagsOfResource": {
+      "level": "partial",
+      "gaps": "Returns every tag in one page.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
     "PutItem": {
       "level": "partial",
-      "gaps": "The legacy Expected and ConditionalOperator parameters are rejected. Reserved words in expressions aren't rejected.",
+      "gaps": "Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBItems"
       ],
@@ -92,7 +132,7 @@
     },
     "Query": {
       "level": "partial",
-      "gaps": "The legacy KeyConditions, QueryFilter, AttributesToGet and ConditionalOperator parameters are rejected. Items with equal index keys come back in table key order.",
+      "gaps": "Items with equal index keys come back in table key order. Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBQueryAndScan"
       ],
@@ -102,12 +142,22 @@
     },
     "Scan": {
       "level": "partial",
-      "gaps": "Items come back in key order rather than AWS's hash order. The legacy ScanFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
+      "gaps": "Items come back in key order rather than AWS's hash order. Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBQueryAndScan"
       ],
       "errorTests": [
         "TestScanValidation"
+      ]
+    },
+    "TagResource": {
+      "level": "partial",
+      "gaps": "Only tables can be tagged.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestTags"
       ]
     },
     "TransactGetItems": {
@@ -130,9 +180,19 @@
         "TestTransactWriteItemsValidation"
       ]
     },
+    "UntagResource": {
+      "level": "partial",
+      "gaps": "Only tables can be tagged.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
     "UpdateItem": {
       "level": "partial",
-      "gaps": "The legacy AttributeUpdates, Expected and ConditionalOperator parameters are rejected. Reserved words in expressions aren't rejected.",
+      "gaps": "Reserved words in expressions aren't rejected.",
       "sdkTests": [
         "TestSDKDynamoDBItems"
       ],
@@ -148,6 +208,16 @@
       ],
       "errorTests": [
         "TestUpdateTableValidation"
+      ]
+    },
+    "UpdateTimeToLive": {
+      "level": "partial",
+      "gaps": "Takes effect at once, and TTL can be turned on again straight after it's turned off, where AWS waits up to an hour. Expired items are deleted within a minute rather than within a few days.",
+      "sdkTests": [
+        "TestSDKDynamoDBTimeToLiveTagsAndLimits"
+      ],
+      "errorTests": [
+        "TestDescribeAndValidateTimeToLive"
       ]
     }
   }

@@ -3,7 +3,6 @@ package dynamodb
 import (
 	"time"
 
-	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/attr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/expr"
@@ -17,15 +16,6 @@ const (
 )
 
 func timeFromMillis(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
-
-// legacy rejects the parameters that predate expressions. They're still accepted by AWS,
-// but this build supports only expressions.
-func legacy(used bool) error {
-	if used {
-		return awserr.Unsupported("Legacy parameters such as Expected, AttributesToGet, KeyConditions, QueryFilter, ScanFilter and AttributeUpdates")
-	}
-	return nil
-}
 
 // expressions holds a request's parsed placeholders.
 type expressions struct{ ctx *expr.Context }
@@ -92,6 +82,16 @@ func checkKeyValue(k key, v attr.Value, limit int) error {
 
 // itemKey is a stored item's encoded key.
 type itemKey struct{ hk, rk []byte }
+
+// stored fixes up a key read back from the database. SQLite returns an empty blob as nil,
+// which would be bound as NULL and match nothing, so a table without a sort key needs its
+// empty sort key restored.
+func (k itemKey) stored() itemKey {
+	if k.rk == nil {
+		k.rk = []byte{}
+	}
+	return k
+}
 
 // keyOf validates the key attributes of an item and encodes them.
 func (t table) keyOf(item attr.Item) (itemKey, error) {

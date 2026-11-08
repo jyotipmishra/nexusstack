@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
+	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 )
@@ -548,7 +551,8 @@ func TestUpgradeFromFirstSchema(t *testing.T) {
 	e := &env{s: New(), ctx: kernel.WithPrincipal(context.Background(), principal("111", "us-east-1"))}
 	m = store.New(dir, store.Normal)
 	t.Cleanup(func() { _ = m.Close() })
-	if err := e.s.Start(context.Background(), kernel.Kernel{Store: m, Clock: newEnv(t).s.clock}); err != nil {
+	fake := clock.NewFake(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	if err := e.s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake))}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := e.s.DescribeTable(e.ctx, &gen.DescribeTableInput{TableName: "old"})

@@ -170,9 +170,6 @@ func (r readRequest) lastKey(item attr.Item) attr.Item {
 
 // readOptions validates the options Query and Scan share and parses the filter and projection.
 func (s *Service) readOptions(ctx context.Context, in readInput) (readRequest, *expressions, error) {
-	if err := legacy(in.attributesToGet != nil || in.conditionalOperator != "" || in.legacyFilter); err != nil {
-		return readRequest{}, nil, err
-	}
 	if err := checkCapacityMode(in.consumed); err != nil {
 		return readRequest{}, nil, err
 	}
@@ -250,9 +247,6 @@ type readInput struct {
 	values                                                                        map[string]gen.AttributeValue
 	limit                                                                         *int32
 	consistent                                                                    *bool
-	attributesToGet                                                               []string
-	conditionalOperator                                                           string
-	legacyFilter                                                                  bool
 }
 
 // page is one page of Query or Scan results.
@@ -318,11 +312,15 @@ func after(cols []string, op string) string {
 
 // Query reads the items with one partition key, in sort key order, from a table or an index.
 func (s *Service) Query(ctx context.Context, in *gen.QueryInput) (*gen.QueryOutput, error) {
+	if err := translateLegacy(legacyIn{keyConditions: in.KeyConditions, filter: in.QueryFilter, filterName: "QueryFilter", attributesToGet: in.AttributesToGet, conditionalOperator: in.ConditionalOperator},
+		exprOut{keyCondition: &in.KeyConditionExpression, filter: &in.FilterExpression, projection: &in.ProjectionExpression,
+			names: &in.ExpressionAttributeNames, values: &in.ExpressionAttributeValues}); err != nil {
+		return nil, err
+	}
 	r, exprs, err := s.readOptions(ctx, readInput{
 		tableName: in.TableName, indexName: in.IndexName, selectValue: in.Select, projection: in.ProjectionExpression,
 		filter: in.FilterExpression, keyCondition: in.KeyConditionExpression, consumed: in.ReturnConsumedCapacity,
 		names: in.ExpressionAttributeNames, values: in.ExpressionAttributeValues, limit: in.Limit, consistent: in.ConsistentRead,
-		attributesToGet: in.AttributesToGet, conditionalOperator: in.ConditionalOperator, legacyFilter: in.KeyConditions != nil || in.QueryFilter != nil,
 	})
 	if err != nil {
 		return nil, err
@@ -395,11 +393,14 @@ func (s source) keyConditionSQL(kc *expr.KeyCondition) (string, []any, error) {
 
 // Scan reads every item in a table or index, or one segment of a parallel scan.
 func (s *Service) Scan(ctx context.Context, in *gen.ScanInput) (*gen.ScanOutput, error) {
+	if err := translateLegacy(legacyIn{filter: in.ScanFilter, filterName: "ScanFilter", attributesToGet: in.AttributesToGet, conditionalOperator: in.ConditionalOperator},
+		exprOut{filter: &in.FilterExpression, projection: &in.ProjectionExpression, names: &in.ExpressionAttributeNames, values: &in.ExpressionAttributeValues}); err != nil {
+		return nil, err
+	}
 	r, exprs, err := s.readOptions(ctx, readInput{
 		tableName: in.TableName, indexName: in.IndexName, selectValue: in.Select, projection: in.ProjectionExpression,
 		filter: in.FilterExpression, consumed: in.ReturnConsumedCapacity, names: in.ExpressionAttributeNames,
 		values: in.ExpressionAttributeValues, limit: in.Limit, consistent: in.ConsistentRead,
-		attributesToGet: in.AttributesToGet, conditionalOperator: in.ConditionalOperator, legacyFilter: in.ScanFilter != nil,
 	})
 	if err != nil {
 		return nil, err

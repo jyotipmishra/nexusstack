@@ -148,6 +148,7 @@ func TestGenerateHandlesEveryKind(t *testing.T) {
 	}
 	for _, want := range []string{
 		"[]int32", "[]int64", "[]bool", "[]Node", "map[string]string", "*Node", "*int32", "*int64", "*bool", "[]byte",
+		"S string `json:\"s\"`", "E string `json:\"e\"`", "L []int32 `json:\"l,omitzero\"`",
 		"*float64", "*float32", "*awsjson.Time", "[]awsjson.Time", `"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"`,
 		// A union's members are told apart by presence, so its strings are pointers and empty values survive.
 		"S *string `json:\"s,omitzero\"`", "E *string `json:\"e,omitzero\"`", "L []Value `json:\"l,omitzero\"`", "M map[string]Value `json:\"m,omitzero\"`",

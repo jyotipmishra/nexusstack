@@ -101,10 +101,11 @@ func (s *Service) BatchGetItem(ctx context.Context, in *gen.BatchGetItemInput) (
 		return nil, err
 	}
 	total := 0
-	for _, ka := range in.RequestItems {
-		if err := legacy(ka.AttributesToGet != nil); err != nil {
+	for name, ka := range in.RequestItems {
+		if err := translateLegacy(legacyIn{attributesToGet: ka.AttributesToGet}, exprOut{projection: &ka.ProjectionExpression, names: &ka.ExpressionAttributeNames}); err != nil {
 			return nil, err
 		}
+		in.RequestItems[name] = ka
 		total += len(ka.Keys)
 	}
 	switch {

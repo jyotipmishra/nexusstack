@@ -88,7 +88,6 @@ func TestBatchGetItemValidation(t *testing.T) {
 	for _, tc := range []struct{ in, typ, want string }{
 		{`{"RequestItems":{}}`, validationError, "at 'requestItems'"},
 		{`{"RequestItems":{"one":{"Keys":[` + keys(101) + `]}}}`, validationError, "Too many items requested for the BatchGetItem call"},
-		{`{"RequestItems":{"one":{"Keys":[{"pk":{"S":"a"}}],"AttributesToGet":["pk"]}}}`, notImplemented, "Legacy parameters"},
 		{`{"RequestItems":{"one":{"Keys":[{"pk":{"S":"a"}},{"pk":{"S":"a"}}]}}}`, validationError, "Provided list of item keys contains duplicates"},
 		{`{"RequestItems":{"missing":{"Keys":[{"pk":{"S":"a"}}]}}}`, "ResourceNotFoundException", "not found"},
 		{`{"RequestItems":{"one":{"Keys":[{"pk":{"S":"a"}}]}},"ReturnConsumedCapacity":"ALL"}`, validationError, "returnConsumedCapacity"},

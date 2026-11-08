@@ -7,10 +7,10 @@ type Unit struct{}
 
 // AddPermissionRequest is the Smithy shape com.amazonaws.sqs#AddPermissionRequest.
 type AddPermissionRequest struct {
-	AWSAccountIds []string `json:"AWSAccountIds,omitempty"`
-	Actions       []string `json:"Actions,omitempty"`
-	Label         string   `json:"Label,omitempty"`
-	QueueUrl      string   `json:"QueueUrl,omitempty"`
+	AWSAccountIds []string `json:"AWSAccountIds,omitzero"`
+	Actions       []string `json:"Actions,omitzero"`
+	Label         string   `json:"Label"`
+	QueueUrl      string   `json:"QueueUrl"`
 }
 
 // BatchEntryIdsNotDistinct is the Smithy shape com.amazonaws.sqs#BatchEntryIdsNotDistinct.
@@ -25,15 +25,15 @@ type BatchRequestTooLong struct {
 
 // BatchResultErrorEntry is the Smithy shape com.amazonaws.sqs#BatchResultErrorEntry.
 type BatchResultErrorEntry struct {
-	Code        string `json:"Code,omitempty"`
-	Id          string `json:"Id,omitempty"`
+	Code        string `json:"Code"`
+	Id          string `json:"Id"`
 	Message     string `json:"Message,omitempty"`
-	SenderFault *bool  `json:"SenderFault,omitempty"`
+	SenderFault *bool  `json:"SenderFault,omitzero"`
 }
 
 // CancelMessageMoveTaskRequest is the Smithy shape com.amazonaws.sqs#CancelMessageMoveTaskRequest.
 type CancelMessageMoveTaskRequest struct {
-	TaskHandle string `json:"TaskHandle,omitempty"`
+	TaskHandle string `json:"TaskHandle"`
 }
 
 // CancelMessageMoveTaskResult is the Smithy shape com.amazonaws.sqs#CancelMessageMoveTaskResult.
@@ -43,39 +43,39 @@ type CancelMessageMoveTaskResult struct {
 
 // ChangeMessageVisibilityBatchRequest is the Smithy shape com.amazonaws.sqs#ChangeMessageVisibilityBatchRequest.
 type ChangeMessageVisibilityBatchRequest struct {
-	Entries  []ChangeMessageVisibilityBatchRequestEntry `json:"Entries,omitempty"`
-	QueueUrl string                                     `json:"QueueUrl,omitempty"`
+	Entries  []ChangeMessageVisibilityBatchRequestEntry `json:"Entries,omitzero"`
+	QueueUrl string                                     `json:"QueueUrl"`
 }
 
 // ChangeMessageVisibilityBatchRequestEntry is the Smithy shape com.amazonaws.sqs#ChangeMessageVisibilityBatchRequestEntry.
 type ChangeMessageVisibilityBatchRequestEntry struct {
-	Id                string `json:"Id,omitempty"`
-	ReceiptHandle     string `json:"ReceiptHandle,omitempty"`
+	Id                string `json:"Id"`
+	ReceiptHandle     string `json:"ReceiptHandle"`
 	VisibilityTimeout *int32 `json:"VisibilityTimeout,omitempty"`
 }
 
 // ChangeMessageVisibilityBatchResult is the Smithy shape com.amazonaws.sqs#ChangeMessageVisibilityBatchResult.
 type ChangeMessageVisibilityBatchResult struct {
-	Failed     []BatchResultErrorEntry                   `json:"Failed,omitempty"`
-	Successful []ChangeMessageVisibilityBatchResultEntry `json:"Successful,omitempty"`
+	Failed     []BatchResultErrorEntry                   `json:"Failed,omitzero"`
+	Successful []ChangeMessageVisibilityBatchResultEntry `json:"Successful,omitzero"`
 }
 
 // ChangeMessageVisibilityBatchResultEntry is the Smithy shape com.amazonaws.sqs#ChangeMessageVisibilityBatchResultEntry.
 type ChangeMessageVisibilityBatchResultEntry struct {
-	Id string `json:"Id,omitempty"`
+	Id string `json:"Id"`
 }
 
 // ChangeMessageVisibilityRequest is the Smithy shape com.amazonaws.sqs#ChangeMessageVisibilityRequest.
 type ChangeMessageVisibilityRequest struct {
-	QueueUrl          string `json:"QueueUrl,omitempty"`
-	ReceiptHandle     string `json:"ReceiptHandle,omitempty"`
-	VisibilityTimeout *int32 `json:"VisibilityTimeout,omitempty"`
+	QueueUrl          string `json:"QueueUrl"`
+	ReceiptHandle     string `json:"ReceiptHandle"`
+	VisibilityTimeout *int32 `json:"VisibilityTimeout,omitzero"`
 }
 
 // CreateQueueRequest is the Smithy shape com.amazonaws.sqs#CreateQueueRequest.
 type CreateQueueRequest struct {
 	Attributes map[string]string `json:"Attributes,omitempty"`
-	QueueName  string            `json:"QueueName,omitempty"`
+	QueueName  string            `json:"QueueName"`
 	Tags       map[string]string `json:"tags,omitempty"`
 }
 
@@ -86,36 +86,36 @@ type CreateQueueResult struct {
 
 // DeleteMessageBatchRequest is the Smithy shape com.amazonaws.sqs#DeleteMessageBatchRequest.
 type DeleteMessageBatchRequest struct {
-	Entries  []DeleteMessageBatchRequestEntry `json:"Entries,omitempty"`
-	QueueUrl string                           `json:"QueueUrl,omitempty"`
+	Entries  []DeleteMessageBatchRequestEntry `json:"Entries,omitzero"`
+	QueueUrl string                           `json:"QueueUrl"`
 }
 
 // DeleteMessageBatchRequestEntry is the Smithy shape com.amazonaws.sqs#DeleteMessageBatchRequestEntry.
 type DeleteMessageBatchRequestEntry struct {
-	Id            string `json:"Id,omitempty"`
-	ReceiptHandle string `json:"ReceiptHandle,omitempty"`
+	Id            string `json:"Id"`
+	ReceiptHandle string `json:"ReceiptHandle"`
 }
 
 // DeleteMessageBatchResult is the Smithy shape com.amazonaws.sqs#DeleteMessageBatchResult.
 type DeleteMessageBatchResult struct {
-	Failed     []BatchResultErrorEntry         `json:"Failed,omitempty"`
-	Successful []DeleteMessageBatchResultEntry `json:"Successful,omitempty"`
+	Failed     []BatchResultErrorEntry         `json:"Failed,omitzero"`
+	Successful []DeleteMessageBatchResultEntry `json:"Successful,omitzero"`
 }
 
 // DeleteMessageBatchResultEntry is the Smithy shape com.amazonaws.sqs#DeleteMessageBatchResultEntry.
 type DeleteMessageBatchResultEntry struct {
-	Id string `json:"Id,omitempty"`
+	Id string `json:"Id"`
 }
 
 // DeleteMessageRequest is the Smithy shape com.amazonaws.sqs#DeleteMessageRequest.
 type DeleteMessageRequest struct {
-	QueueUrl      string `json:"QueueUrl,omitempty"`
-	ReceiptHandle string `json:"ReceiptHandle,omitempty"`
+	QueueUrl      string `json:"QueueUrl"`
+	ReceiptHandle string `json:"ReceiptHandle"`
 }
 
 // DeleteQueueRequest is the Smithy shape com.amazonaws.sqs#DeleteQueueRequest.
 type DeleteQueueRequest struct {
-	QueueUrl string `json:"QueueUrl,omitempty"`
+	QueueUrl string `json:"QueueUrl"`
 }
 
 // EmptyBatchRequest is the Smithy shape com.amazonaws.sqs#EmptyBatchRequest.
@@ -126,7 +126,7 @@ type EmptyBatchRequest struct {
 // GetQueueAttributesRequest is the Smithy shape com.amazonaws.sqs#GetQueueAttributesRequest.
 type GetQueueAttributesRequest struct {
 	AttributeNames []string `json:"AttributeNames,omitempty"`
-	QueueUrl       string   `json:"QueueUrl,omitempty"`
+	QueueUrl       string   `json:"QueueUrl"`
 }
 
 // GetQueueAttributesResult is the Smithy shape com.amazonaws.sqs#GetQueueAttributesResult.
@@ -136,7 +136,7 @@ type GetQueueAttributesResult struct {
 
 // GetQueueUrlRequest is the Smithy shape com.amazonaws.sqs#GetQueueUrlRequest.
 type GetQueueUrlRequest struct {
-	QueueName              string `json:"QueueName,omitempty"`
+	QueueName              string `json:"QueueName"`
 	QueueOwnerAWSAccountId string `json:"QueueOwnerAWSAccountId,omitempty"`
 }
 
@@ -218,19 +218,19 @@ type KmsThrottled struct {
 type ListDeadLetterSourceQueuesRequest struct {
 	MaxResults *int32 `json:"MaxResults,omitempty"`
 	NextToken  string `json:"NextToken,omitempty"`
-	QueueUrl   string `json:"QueueUrl,omitempty"`
+	QueueUrl   string `json:"QueueUrl"`
 }
 
 // ListDeadLetterSourceQueuesResult is the Smithy shape com.amazonaws.sqs#ListDeadLetterSourceQueuesResult.
 type ListDeadLetterSourceQueuesResult struct {
 	NextToken string   `json:"NextToken,omitempty"`
-	QueueUrls []string `json:"queueUrls,omitempty"`
+	QueueUrls []string `json:"queueUrls,omitzero"`
 }
 
 // ListMessageMoveTasksRequest is the Smithy shape com.amazonaws.sqs#ListMessageMoveTasksRequest.
 type ListMessageMoveTasksRequest struct {
 	MaxResults *int32 `json:"MaxResults,omitempty"`
-	SourceArn  string `json:"SourceArn,omitempty"`
+	SourceArn  string `json:"SourceArn"`
 }
 
 // ListMessageMoveTasksResult is the Smithy shape com.amazonaws.sqs#ListMessageMoveTasksResult.
@@ -253,7 +253,7 @@ type ListMessageMoveTasksResultEntry struct {
 
 // ListQueueTagsRequest is the Smithy shape com.amazonaws.sqs#ListQueueTagsRequest.
 type ListQueueTagsRequest struct {
-	QueueUrl string `json:"QueueUrl,omitempty"`
+	QueueUrl string `json:"QueueUrl"`
 }
 
 // ListQueueTagsResult is the Smithy shape com.amazonaws.sqs#ListQueueTagsResult.
@@ -289,7 +289,7 @@ type Message struct {
 type MessageAttributeValue struct {
 	BinaryListValues [][]byte `json:"BinaryListValues,omitempty"`
 	BinaryValue      []byte   `json:"BinaryValue,omitempty"`
-	DataType         string   `json:"DataType,omitempty"`
+	DataType         string   `json:"DataType"`
 	StringListValues []string `json:"StringListValues,omitempty"`
 	StringValue      string   `json:"StringValue,omitempty"`
 }
@@ -302,7 +302,7 @@ type MessageNotInflight struct {
 type MessageSystemAttributeValue struct {
 	BinaryListValues [][]byte `json:"BinaryListValues,omitempty"`
 	BinaryValue      []byte   `json:"BinaryValue,omitempty"`
-	DataType         string   `json:"DataType,omitempty"`
+	DataType         string   `json:"DataType"`
 	StringListValues []string `json:"StringListValues,omitempty"`
 	StringValue      string   `json:"StringValue,omitempty"`
 }
@@ -319,7 +319,7 @@ type PurgeQueueInProgress struct {
 
 // PurgeQueueRequest is the Smithy shape com.amazonaws.sqs#PurgeQueueRequest.
 type PurgeQueueRequest struct {
-	QueueUrl string `json:"QueueUrl,omitempty"`
+	QueueUrl string `json:"QueueUrl"`
 }
 
 // QueueDeletedRecently is the Smithy shape com.amazonaws.sqs#QueueDeletedRecently.
@@ -348,7 +348,7 @@ type ReceiveMessageRequest struct {
 	MaxNumberOfMessages         *int32   `json:"MaxNumberOfMessages,omitempty"`
 	MessageAttributeNames       []string `json:"MessageAttributeNames,omitempty"`
 	MessageSystemAttributeNames []string `json:"MessageSystemAttributeNames,omitempty"`
-	QueueUrl                    string   `json:"QueueUrl,omitempty"`
+	QueueUrl                    string   `json:"QueueUrl"`
 	ReceiveRequestAttemptId     string   `json:"ReceiveRequestAttemptId,omitempty"`
 	VisibilityTimeout           *int32   `json:"VisibilityTimeout,omitempty"`
 	WaitTimeSeconds             *int32   `json:"WaitTimeSeconds,omitempty"`
@@ -361,8 +361,8 @@ type ReceiveMessageResult struct {
 
 // RemovePermissionRequest is the Smithy shape com.amazonaws.sqs#RemovePermissionRequest.
 type RemovePermissionRequest struct {
-	Label    string `json:"Label,omitempty"`
-	QueueUrl string `json:"QueueUrl,omitempty"`
+	Label    string `json:"Label"`
+	QueueUrl string `json:"QueueUrl"`
 }
 
 // RequestThrottled is the Smithy shape com.amazonaws.sqs#RequestThrottled.
@@ -377,16 +377,16 @@ type ResourceNotFoundException struct {
 
 // SendMessageBatchRequest is the Smithy shape com.amazonaws.sqs#SendMessageBatchRequest.
 type SendMessageBatchRequest struct {
-	Entries  []SendMessageBatchRequestEntry `json:"Entries,omitempty"`
-	QueueUrl string                         `json:"QueueUrl,omitempty"`
+	Entries  []SendMessageBatchRequestEntry `json:"Entries,omitzero"`
+	QueueUrl string                         `json:"QueueUrl"`
 }
 
 // SendMessageBatchRequestEntry is the Smithy shape com.amazonaws.sqs#SendMessageBatchRequestEntry.
 type SendMessageBatchRequestEntry struct {
 	DelaySeconds            *int32                                 `json:"DelaySeconds,omitempty"`
-	Id                      string                                 `json:"Id,omitempty"`
+	Id                      string                                 `json:"Id"`
 	MessageAttributes       map[string]MessageAttributeValue       `json:"MessageAttributes,omitempty"`
-	MessageBody             string                                 `json:"MessageBody,omitempty"`
+	MessageBody             string                                 `json:"MessageBody"`
 	MessageDeduplicationId  string                                 `json:"MessageDeduplicationId,omitempty"`
 	MessageGroupId          string                                 `json:"MessageGroupId,omitempty"`
 	MessageSystemAttributes map[string]MessageSystemAttributeValue `json:"MessageSystemAttributes,omitempty"`
@@ -394,17 +394,17 @@ type SendMessageBatchRequestEntry struct {
 
 // SendMessageBatchResult is the Smithy shape com.amazonaws.sqs#SendMessageBatchResult.
 type SendMessageBatchResult struct {
-	Failed     []BatchResultErrorEntry       `json:"Failed,omitempty"`
-	Successful []SendMessageBatchResultEntry `json:"Successful,omitempty"`
+	Failed     []BatchResultErrorEntry       `json:"Failed,omitzero"`
+	Successful []SendMessageBatchResultEntry `json:"Successful,omitzero"`
 }
 
 // SendMessageBatchResultEntry is the Smithy shape com.amazonaws.sqs#SendMessageBatchResultEntry.
 type SendMessageBatchResultEntry struct {
-	Id                           string `json:"Id,omitempty"`
+	Id                           string `json:"Id"`
 	MD5OfMessageAttributes       string `json:"MD5OfMessageAttributes,omitempty"`
-	MD5OfMessageBody             string `json:"MD5OfMessageBody,omitempty"`
+	MD5OfMessageBody             string `json:"MD5OfMessageBody"`
 	MD5OfMessageSystemAttributes string `json:"MD5OfMessageSystemAttributes,omitempty"`
-	MessageId                    string `json:"MessageId,omitempty"`
+	MessageId                    string `json:"MessageId"`
 	SequenceNumber               string `json:"SequenceNumber,omitempty"`
 }
 
@@ -412,11 +412,11 @@ type SendMessageBatchResultEntry struct {
 type SendMessageRequest struct {
 	DelaySeconds            *int32                                 `json:"DelaySeconds,omitempty"`
 	MessageAttributes       map[string]MessageAttributeValue       `json:"MessageAttributes,omitempty"`
-	MessageBody             string                                 `json:"MessageBody,omitempty"`
+	MessageBody             string                                 `json:"MessageBody"`
 	MessageDeduplicationId  string                                 `json:"MessageDeduplicationId,omitempty"`
 	MessageGroupId          string                                 `json:"MessageGroupId,omitempty"`
 	MessageSystemAttributes map[string]MessageSystemAttributeValue `json:"MessageSystemAttributes,omitempty"`
-	QueueUrl                string                                 `json:"QueueUrl,omitempty"`
+	QueueUrl                string                                 `json:"QueueUrl"`
 }
 
 // SendMessageResult is the Smithy shape com.amazonaws.sqs#SendMessageResult.
@@ -430,15 +430,15 @@ type SendMessageResult struct {
 
 // SetQueueAttributesRequest is the Smithy shape com.amazonaws.sqs#SetQueueAttributesRequest.
 type SetQueueAttributesRequest struct {
-	Attributes map[string]string `json:"Attributes,omitempty"`
-	QueueUrl   string            `json:"QueueUrl,omitempty"`
+	Attributes map[string]string `json:"Attributes,omitzero"`
+	QueueUrl   string            `json:"QueueUrl"`
 }
 
 // StartMessageMoveTaskRequest is the Smithy shape com.amazonaws.sqs#StartMessageMoveTaskRequest.
 type StartMessageMoveTaskRequest struct {
 	DestinationArn               string `json:"DestinationArn,omitempty"`
 	MaxNumberOfMessagesPerSecond *int32 `json:"MaxNumberOfMessagesPerSecond,omitempty"`
-	SourceArn                    string `json:"SourceArn,omitempty"`
+	SourceArn                    string `json:"SourceArn"`
 }
 
 // StartMessageMoveTaskResult is the Smithy shape com.amazonaws.sqs#StartMessageMoveTaskResult.
@@ -448,8 +448,8 @@ type StartMessageMoveTaskResult struct {
 
 // TagQueueRequest is the Smithy shape com.amazonaws.sqs#TagQueueRequest.
 type TagQueueRequest struct {
-	QueueUrl string            `json:"QueueUrl,omitempty"`
-	Tags     map[string]string `json:"Tags,omitempty"`
+	QueueUrl string            `json:"QueueUrl"`
+	Tags     map[string]string `json:"Tags,omitzero"`
 }
 
 // TooManyEntriesInBatchRequest is the Smithy shape com.amazonaws.sqs#TooManyEntriesInBatchRequest.
@@ -464,6 +464,6 @@ type UnsupportedOperation struct {
 
 // UntagQueueRequest is the Smithy shape com.amazonaws.sqs#UntagQueueRequest.
 type UntagQueueRequest struct {
-	QueueUrl string   `json:"QueueUrl,omitempty"`
-	TagKeys  []string `json:"TagKeys,omitempty"`
+	QueueUrl string   `json:"QueueUrl"`
+	TagKeys  []string `json:"TagKeys,omitzero"`
 }
