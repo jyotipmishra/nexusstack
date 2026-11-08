@@ -5,6 +5,10 @@ set -u
 threshold=$1
 path=$2
 exclude=${3:-}
+# With GROUP set, a package outside that group is skipped, so CI can test each group in its own job.
+if [ -n "${GROUP:-}" ] && [ "$(./scripts/group.sh of "$path")" != "$GROUP" ]; then
+	exit 0
+fi
 # More than this share of timed-out mutants means the score isn't meaningful.
 max_timeout_percent=20
 

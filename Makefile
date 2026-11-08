@@ -5,7 +5,7 @@ EXCLUDE := $(MODULE)/internal/nexustest/
 # These must reach 100% from their own tests, not as a side effect of a large test.
 FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
-.PHONY: all generate check lint test race coverage fuzz bench perf mutation docker-smoke clean
+.PHONY: all generate check lint test race coverage test-group coverage-merge foundations fuzz bench perf mutation docker-smoke clean
 
 all: lint check coverage
 
@@ -39,15 +39,31 @@ coverage:
 	go test -covermode=atomic -coverprofile=cov/foundations.txt $(FOUNDATIONS)
 	go run ./cmd/covergate cov/foundations.txt coverage-exceptions.json
 
+# CI runs the tests in parallel groups (see scripts/group.sh), one job each, then merges their
+# coverage and applies the same 100% gate. Locally, "make coverage" does it all in one go.
+test-group:
+	./scripts/group.sh test $(GROUP)
+
+coverage-merge:
+	rm -rf cov/all && mkdir -p cov/all
+	go tool covdata merge -i=$$(ls -d cov/*/unit cov/*/e2e | paste -sd, -) -o=cov/all
+	go tool covdata textfmt -i=cov/all -o=cov/all.txt
+	go run ./cmd/covergate cov/all.txt coverage-exceptions.json $(EXCLUDE)
+
+foundations:
+	go test -covermode=atomic -coverprofile=cov/foundations.txt $(FOUNDATIONS)
+	go run ./cmd/covergate cov/foundations.txt coverage-exceptions.json
+
+# GROUP limits fuzzing and mutation testing to one group's packages, as CI's parallel jobs do.
 fuzz:
-	go test -run=^$$ -fuzz=FuzzParseAuthorization -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws
-	go test -run=^$$ -fuzz=FuzzAuthenticate -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws
-	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsjson
-	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsquery
-	go test -run=^$$ -fuzz=FuzzHostAllowed -fuzztime=$(or $(FUZZTIME),20s) ./ingress
-	go test -run=^$$ -fuzz=FuzzParse -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/services/iam/policy
-	go test -run=^$$ -fuzz=FuzzParse -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/services/dynamodb/expr
-	go test -run=^$$ -fuzz=FuzzOpenNeverEscapes -fuzztime=$(or $(FUZZTIME),20s) ./kernel/blob
+	./scripts/fuzz.sh FuzzParseAuthorization ./providers/aws
+	./scripts/fuzz.sh FuzzAuthenticate ./providers/aws
+	./scripts/fuzz.sh FuzzServe ./providers/aws/protocols/awsjson
+	./scripts/fuzz.sh FuzzServe ./providers/aws/protocols/awsquery
+	./scripts/fuzz.sh FuzzHostAllowed ./ingress
+	./scripts/fuzz.sh FuzzParse ./providers/aws/services/iam/policy
+	./scripts/fuzz.sh FuzzParse ./providers/aws/services/dynamodb/expr
+	./scripts/fuzz.sh FuzzOpenNeverEscapes ./kernel/blob
 
 bench:
 	go test -run=^$$ -bench=. -benchmem ./providers/aws/services/sqs ./kernel/events ./kernel/blob
