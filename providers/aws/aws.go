@@ -15,6 +15,8 @@ import (
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb"
 	gendynamodb "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
+	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodbstreams"
+	genstreams "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodbstreams/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam"
 	geniam "github.com/jyotipmishra/nexusstack/providers/aws/services/iam/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
@@ -96,9 +98,12 @@ func New(o Options) *Provider {
 		o.Clock = clock.Real{}
 	}
 	tokens := sts.New()
+	tables := dynamodb.New()
 	return &Provider{opts: o, sts: tokens, services: []registered{
 		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
-		{service: dynamodb.New(), signing: gendynamodb.SigningName, target: gendynamodb.TargetPrefix, writeError: awsjson.WriteError},
+		{service: tables, signing: gendynamodb.SigningName, target: gendynamodb.TargetPrefix, writeError: awsjson.WriteError},
+		// Streams reads DynamoDB's data, so it starts after DynamoDB.
+		{service: dynamodbstreams.New(tables), signing: genstreams.SigningName, target: genstreams.TargetPrefix, writeError: awsjson.WriteError},
 		{service: tokens, signing: gensts.SigningName, writeError: func(w http.ResponseWriter, err error) {
 			awsquery.WriteError(w, err, gensts.XMLNamespace)
 		}},
@@ -120,18 +125,24 @@ func (p *Provider) Services() []kernel.Service {
 	return out
 }
 
-// Match finds a service from the SigV4 credential scope, which is the most reliable
-// signal, then from the X-Amz-Target header.
+// Match finds a service from the X-Amz-Target header, then from the SigV4 credential scope.
+// The target prefix comes first because it names one API exactly, while several APIs can
+// share a signing name, as DynamoDB and DynamoDB Streams share "dynamodb".
 func (p *Provider) Match(r *http.Request) (kernel.Service, bool) {
 	entry, ok := p.match(r)
 	return entry.service, ok
 }
 
 func (p *Provider) match(r *http.Request) (registered, bool) {
-	cred, err := ParseAuthorization(r.Header.Get("Authorization"))
 	prefix, _, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
 	for _, s := range p.services {
-		if (err == nil && cred.Service == s.signing) || (s.target != "" && prefix == s.target) {
+		if s.target != "" && prefix == s.target {
+			return s, true
+		}
+	}
+	cred, err := ParseAuthorization(r.Header.Get("Authorization"))
+	for _, s := range p.services {
+		if err == nil && cred.Service == s.signing {
 			return s, true
 		}
 	}

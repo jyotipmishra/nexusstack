@@ -94,6 +94,30 @@ ALTER TABLE tables ADD COLUMN ttl_attribute TEXT NOT NULL DEFAULT '';
 ALTER TABLE tables ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE items ADD COLUMN expires INTEGER;
 CREATE INDEX items_by_expiry ON items (expires) WHERE expires IS NOT NULL;
+`, `
+ALTER TABLE tables ADD COLUMN stream_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tables ADD COLUMN stream_view TEXT NOT NULL DEFAULT '';
+CREATE TABLE streams (
+	id INTEGER PRIMARY KEY,
+	account TEXT NOT NULL,
+	region TEXT NOT NULL,
+	table_name TEXT NOT NULL,
+	table_row INTEGER NOT NULL,
+	label TEXT NOT NULL,
+	view_type TEXT NOT NULL,
+	key_schema TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	disabled_at INTEGER
+);
+CREATE INDEX streams_by_table ON streams (account, region, table_name);
+CREATE TABLE stream_records (
+	seq INTEGER PRIMARY KEY AUTOINCREMENT,
+	stream_id INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	record TEXT NOT NULL
+);
+CREATE INDEX stream_records_by_stream ON stream_records (stream_id, seq);
+CREATE INDEX stream_records_by_age ON stream_records (created_at);
 `}
 
 //go:embed conformance.json
@@ -206,6 +230,8 @@ type table struct {
 	indexes            []index
 	ttl                string // The TTL attribute, or empty if TTL is off.
 	tags               map[string]string
+	streamID           int64  // The enabled stream, or 0.
+	streamView         string // Its view type.
 }
 
 func (t table) arn() string {
@@ -223,7 +249,7 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -231,7 +257,7 @@ func scanTable(row scanner) (table, error) {
 	var t table
 	var indexes, tags string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView)
 	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
 	_ = json.Unmarshal([]byte(tags), &t.tags)
 	return t, err
@@ -278,8 +304,6 @@ func checkBilling(mode string, pt *gen.ProvisionedThroughput) (string, int64, in
 // accepting them silently would change how the application behaves.
 func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	switch {
-	case in.StreamSpecification != nil && in.StreamSpecification.StreamEnabled != nil && *in.StreamSpecification.StreamEnabled:
-		return awserr.Unsupported("DynamoDB Streams")
 	case len(in.VectorIndexes) > 0:
 		return awserr.Unsupported("Vector indexes")
 	case in.ResourcePolicy != "":
@@ -325,17 +349,31 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 	if t.tags, err = addTags(nil, in.Tags); err != nil {
 		return nil, err
 	}
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING`,
-		account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags))
+	streamOn, view, err := checkStreamSpec(in.StreamSpecification)
 	if err != nil {
 		return nil, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 { // SQLite always reports this.
-		return nil, gen.NewResourceInUseExceptionError("Table already exists: " + in.TableName)
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `
+			INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING RETURNING id`,
+			account, region, t.name, t.id, hash.name, hash.kind, rng.name, rng.kind, billing, readUnits, writeUnits, t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags)).Scan(&t.rowID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return gen.NewResourceInUseExceptionError("Table already exists: " + in.TableName)
+		}
+		if err != nil || !streamOn {
+			return err
+		}
+		return createStream(ctx, tx, &t, view, t.created)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return &gen.CreateTableOutput{TableDescription: describe(t, tableStats{})}, nil
+	st := tableStats{}
+	if streamOn {
+		st.streamLabel = streamLabel(t.created)
+	}
+	return &gen.CreateTableOutput{TableDescription: describe(t, st)}, nil
 }
 
 // uuid returns a random version 4 UUID, the form of a table ID.
@@ -381,6 +419,13 @@ func describe(t table, st tableStats) *gen.TableDescription {
 		out.BillingModeSummary = &gen.BillingModeSummary{BillingMode: payPerRequest, LastUpdateToPayPerRequestDateTime: &created}
 	}
 	describeIndexes(out, t, st)
+	if st.streamLabel != "" {
+		out.LatestStreamLabel, out.LatestStreamArn = st.streamLabel, t.streamARN(st.streamLabel)
+	}
+	if t.streamID != 0 {
+		enabled := true
+		out.StreamSpecification = &gen.StreamSpecification{StreamEnabled: &enabled, StreamViewType: t.streamView}
+	}
 	return out
 }
 
@@ -448,6 +493,11 @@ func (s *Service) DeleteTable(ctx context.Context, in *gen.DeleteTableInput) (*g
 		st, err := stats(ctx, tx, t)
 		if err != nil {
 			return err
+		}
+		if t.streamID != 0 {
+			if err := disableStream(ctx, tx, &t, s.clock.Now().UnixMilli()); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM tables WHERE id = ?`, t.rowID); err != nil {
 			return err

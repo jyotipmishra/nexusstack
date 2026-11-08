@@ -80,7 +80,7 @@ func (s *Service) BatchWriteItem(ctx context.Context, in *gen.BatchWriteItemInpu
 			if err != nil {
 				return err
 			}
-			item, err := a.write(ctx, tx, old)
+			item, err := a.write(ctx, tx, old, s.clock.Now())
 			if err != nil {
 				return err
 			}

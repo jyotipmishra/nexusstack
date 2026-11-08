@@ -46,19 +46,24 @@ func expiresAt(ttl string, item attr.Item) any {
 	return int64(math.Floor(seconds))
 }
 
-// expireItems deletes expired items, with their index entries.
+// expireItems deletes expired items, with their index entries, recording each deletion in
+// the table's stream as DynamoDB's own. It also prunes old stream records.
 func (s *Service) expireItems(ctx context.Context, _ scheduler.Timer) error {
 	now := s.clock.Now()
 	for ctx.Err() == nil {
-		n, err := s.expireBatch(ctx, now.Unix(), now.Add(-ttlHorizon).Unix())
-		if err != nil || n < expireBatch {
+		n, err := s.expireBatch(ctx, now)
+		if err != nil {
 			return err
+		}
+		if n < expireBatch {
+			return s.pruneStreams(ctx, now)
 		}
 	}
 	return ctx.Err()
 }
 
-func (s *Service) expireBatch(ctx context.Context, now, horizon int64) (int, error) {
+func (s *Service) expireBatch(ctx context.Context, at time.Time) (int, error) {
+	now, horizon := at.Unix(), at.Add(-ttlHorizon).Unix()
 	n := 0
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx, `SELECT table_id, hk, rk FROM items WHERE expires IS NOT NULL AND expires <= ? AND expires > ? LIMIT ?`, now, horizon, expireBatch)
@@ -77,8 +82,23 @@ func (s *Service) expireBatch(ctx context.Context, now, horizon int64) (int, err
 			items = append(items, e)
 		}
 		rows.Close()
+		tables := map[int64]table{}
 		for _, e := range items {
-			if err := remove(ctx, tx, table{rowID: e.table}, e.key); err != nil {
+			t, ok := tables[e.table]
+			if !ok {
+				if t, err = scanTable(tx.QueryRowContext(ctx, `SELECT `+tableColumns+` FROM tables WHERE id = ?`, e.table)); err != nil {
+					return err
+				}
+				tables[e.table] = t
+			}
+			old, err := load(ctx, tx, t, e.key)
+			if err != nil {
+				return err
+			}
+			if err := remove(ctx, tx, t, e.key); err != nil {
+				return err
+			}
+			if err := recordChange(ctx, tx, t, old, nil, at, true); err != nil {
 				return err
 			}
 		}

@@ -22,7 +22,7 @@
     },
     "CreateTable": {
       "level": "partial",
-      "gaps": "Tables and indexes are active at once. Streams, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Tables, indexes and streams are active at once. Resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBTables"
       ],
@@ -202,7 +202,7 @@
     },
     "UpdateTable": {
       "level": "partial",
-      "gaps": "Changes, including a new global index and its backfill, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Streams, replicas, global table settings and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Changes, including a new global index and its backfill or a new stream, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Replicas, global table settings and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBIndexes"
       ],

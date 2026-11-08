@@ -80,6 +80,7 @@ mutation:
 	./scripts/mutation.sh 80 ./providers/aws/services/dynamodb '(api|attr|expr)/'
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/attr
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/expr
+	./scripts/mutation.sh 80 ./providers/aws/services/dynamodbstreams 'api/'
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool
 

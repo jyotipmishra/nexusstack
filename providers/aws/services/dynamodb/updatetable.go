@@ -13,8 +13,6 @@ import (
 // checkUnsupportedUpdates rejects table changes this build doesn't have yet.
 func checkUnsupportedUpdates(in *gen.UpdateTableInput) error {
 	switch {
-	case in.StreamSpecification != nil && in.StreamSpecification.StreamEnabled != nil && *in.StreamSpecification.StreamEnabled:
-		return awserr.Unsupported("DynamoDB Streams")
 	case len(in.ReplicaUpdates) > 0, in.GlobalTableSettingsReplicationMode != "", len(in.GlobalTableWitnessUpdates) > 0, in.MultiRegionConsistency != "":
 		return awserr.Unsupported("Global tables")
 	case len(in.VectorIndexUpdates) > 0:
@@ -61,6 +59,9 @@ func (s *Service) UpdateTable(ctx context.Context, in *gen.UpdateTableInput) (*g
 			return err
 		}
 		if err := s.applyIndexData(ctx, tx, t, in, created); err != nil {
+			return err
+		}
+		if err := s.applyStreamUpdate(ctx, tx, &t, in.StreamSpecification); err != nil {
 			return err
 		}
 		st, err := stats(ctx, tx, t)
@@ -226,4 +227,24 @@ func (s *Service) applyIndexData(ctx context.Context, tx *sql.Tx, t table, in *g
 		}
 	}
 	return nil
+}
+
+// applyStreamUpdate turns a table's stream on or off.
+func (s *Service) applyStreamUpdate(ctx context.Context, tx *sql.Tx, t *table, spec *gen.StreamSpecification) error {
+	if spec == nil {
+		return nil
+	}
+	on, view, err := checkStreamSpec(spec)
+	switch {
+	case err != nil:
+		return err
+	case on && t.streamID != 0:
+		label, _ := latestStream(ctx, tx, *t) // The enabled stream is the latest.
+		return validation("Table already has an enabled stream: %s", t.streamARN(label))
+	case !on && t.streamID == 0:
+		return validation("One or more parameter values were invalid: StreamSpecification: the table doesn't have an enabled stream")
+	case on:
+		return createStream(ctx, tx, t, view, s.clock.Now().UnixMilli())
+	}
+	return disableStream(ctx, tx, t, s.clock.Now().UnixMilli())
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
@@ -185,8 +186,17 @@ func (a *writeAction) conditionFailed(old attr.Item) error {
 	return err
 }
 
-// write applies the change to the item the check read, returning the item as it now is.
-func (a *writeAction) write(ctx context.Context, x execer, old attr.Item) (attr.Item, error) {
+// write applies the change to the item the check read, records it in the table's stream,
+// and returns the item as it now is.
+func (a *writeAction) write(ctx context.Context, x execer, old attr.Item, now time.Time) (attr.Item, error) {
+	item, err := a.change(ctx, x, old)
+	if err != nil || a.kind == actionCheck {
+		return item, err
+	}
+	return item, recordChange(ctx, x, a.t, old, item, now, false)
+}
+
+func (a *writeAction) change(ctx context.Context, x execer, old attr.Item) (attr.Item, error) {
 	switch a.kind {
 	case actionPut:
 		return a.item, save(ctx, x, a.t, a.key, a.item, a.entries)
@@ -225,7 +235,7 @@ func (s *Service) run(ctx context.Context, a *writeAction) (old, item attr.Item,
 		if !ok {
 			return a.conditionFailed(old)
 		}
-		item, err = a.write(ctx, tx, old)
+		item, err = a.write(ctx, tx, old, s.clock.Now())
 		return err
 	})
 	return old, item, err

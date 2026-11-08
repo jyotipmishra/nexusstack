@@ -444,7 +444,7 @@ func TestUpdateTableValidation(t *testing.T) {
 	}
 	defs := `"AttributeDefinitions":[{"AttributeName":"g","AttributeType":"S"}]`
 	for _, tc := range []struct{ in, typ, want string }{
-		{`"StreamSpecification":{"StreamEnabled":true}`, notImplemented, "Streams"},
+		{`"StreamSpecification":{"StreamEnabled":true}`, validationError, "StreamViewType must be set"},
 		{`"ReplicaUpdates":[{}]`, notImplemented, "Global tables"},
 		{`"MultiRegionConsistency":"STRONG"`, notImplemented, "Global tables"},
 		{`"VectorIndexUpdates":[{}]`, notImplemented, "Vector indexes"},

@@ -52,6 +52,8 @@ func TestMatch(t *testing.T) {
 		{"target header", "", "AmazonSQS.SendMessage", true},
 		{"DynamoDB by scope", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "", true},
 		{"DynamoDB by target", "", "DynamoDB_20120810.GetItem", true},
+		// Streams shares DynamoDB's signing name, so its target prefix must win.
+		{"Streams by target", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "DynamoDBStreams_20120810.GetRecords", true},
 		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/s3/aws4_request", "", false},
 		{"not aws", "Bearer x", "", false},
 		{"nothing", "", "", false},
@@ -60,7 +62,10 @@ func TestMatch(t *testing.T) {
 			r := httptest.NewRequest("POST", "/", nil)
 			r.Header.Set("Authorization", tc.auth)
 			r.Header.Set("X-Amz-Target", tc.target)
-			_, ok := p.Match(r)
+			svc, ok := p.Match(r)
+			if tc.name == "Streams by target" && svc.Descriptor().Name != "dynamodbstreams" {
+				t.Fatalf("matched %s, want dynamodbstreams", svc.Descriptor().Name)
+			}
 			if ok != tc.want {
 				t.Fatalf("Match = %v, want %v", ok, tc.want)
 			}
@@ -92,7 +97,7 @@ func TestAuthenticate(t *testing.T) {
 
 func TestProviderBasics(t *testing.T) {
 	p := New(Options{})
-	if p.Name() != "aws" || len(p.Services()) != 4 {
+	if p.Name() != "aws" || len(p.Services()) != 5 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}
 	w := httptest.NewRecorder()

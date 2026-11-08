@@ -164,7 +164,7 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"ProvisionedThroughput":{"ReadCapacityUnits":1,"WriteCapacityUnits":0}}`, validationError, "at least 1"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ProvisionedThroughput":{"ReadCapacityUnits":1,"WriteCapacityUnits":1}}`, validationError, "Neither ReadCapacityUnits"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"BillingMode":"FREE"}`, validationError, "billingMode"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, notImplemented, "Streams"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, validationError, "StreamViewType must be set"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"aws:k","Value":"v"}]}`, validationError, "reserved prefix aws:"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, notImplemented, "Resource policies"},

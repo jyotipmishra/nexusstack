@@ -107,7 +107,7 @@ func (s *Service) TransactWriteItems(ctx context.Context, in *gen.TransactWriteI
 			return err
 		}
 		for i, a := range actions {
-			item, err := a.write(ctx, tx, olds[i])
+			item, err := a.write(ctx, tx, olds[i], s.clock.Now())
 			var e *awserr.Error
 			if errors.As(err, &e) && strings.HasSuffix(e.Type, "ValidationException") {
 				reasons := make([]gen.CancellationReason, len(actions))

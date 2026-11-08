@@ -284,6 +284,7 @@ type indexStats struct{ count, size int64 }
 type tableStats struct {
 	count, size int64
 	indexes     map[string]indexStats
+	streamLabel string // The table's most recent stream, if it has had one.
 }
 
 func stats(ctx context.Context, q interface {
@@ -294,7 +295,12 @@ func stats(ctx context.Context, q interface {
 	if err := q.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(size), 0) FROM items WHERE table_id = ?`, t.rowID).Scan(&st.count, &st.size); err != nil {
 		return st, err
 	}
-	rows, err := q.QueryContext(ctx, `
+	var err error
+	if st.streamLabel, err = latestStream(ctx, q, t); err != nil {
+		return st, err
+	}
+	var rows *sql.Rows
+	rows, err = q.QueryContext(ctx, `
 		SELECT x.idx, COUNT(*), COALESCE(SUM(i.size), 0) FROM index_items x
 		JOIN items i ON i.table_id = x.table_id AND i.hk = x.thk AND i.rk = x.trk
 		WHERE x.table_id = ? GROUP BY x.idx`, t.rowID)

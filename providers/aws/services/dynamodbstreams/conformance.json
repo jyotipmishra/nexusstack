@@ -1,0 +1,28 @@
+{
+  "operations": {
+    "DescribeStream": {
+      "level": "partial",
+      "gaps": "Each stream has one shard that never splits, so ShardFilter and shard pagination have nothing to filter.",
+      "sdkTests": ["TestSDKDynamoDBStreams"],
+      "errorTests": ["TestDescribeStream"]
+    },
+    "GetRecords": {
+      "level": "partial",
+      "gaps": "The 1 MB response limit isn't applied.",
+      "sdkTests": ["TestSDKDynamoDBStreams"],
+      "errorTests": ["TestGetRecordsValidation"]
+    },
+    "GetShardIterator": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKDynamoDBStreams"],
+      "errorTests": ["TestGetShardIteratorValidation"]
+    },
+    "ListStreams": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKDynamoDBStreams"],
+      "errorTests": ["TestListStreams"]
+    }
+  }
+}
