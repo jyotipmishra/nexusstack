@@ -43,4 +43,4 @@ To add an operation, run `go run ./cmd/nexus-dev new operation sqs ChangeMessage
 
 ## License
 
-NexusStack is licensed under the [Apache License 2.0](LICENSE). It includes third-party material, listed with its licenses in [NOTICE](NOTICE). This includes the AWS API models in `providers/aws/models`, from [aws-sdk-go-v2](https://github.com/aws/aws-sdk-go-v2) at the commit in `SOURCE_COMMIT`.
+NexusStack is licensed under the [Apache License 2.0](LICENSE). It includes third-party material, listed with its licenses in [NOTICE](NOTICE). This includes the AWS API models, the `model.json` file in each service folder, from [aws-sdk-go-v2](https://github.com/aws/aws-sdk-go-v2) at the commit in that folder's `model.source`.

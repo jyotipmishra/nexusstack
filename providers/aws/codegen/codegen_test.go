@@ -11,26 +11,27 @@ import (
 // TestGeneratedCodeIsUpToDate fails if someone edits generated code by hand or changes
 // the generator without regenerating.
 func TestGeneratedCodeIsUpToDate(t *testing.T) {
-	for _, service := range []string{"sqs", "sts", "iam"} {
-		model, err := os.ReadFile("../models/" + service + ".json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		files, err := Generate(model, service)
+	models, _ := filepath.Glob("../services/*/model.json") // The pattern is always valid.
+	if len(models) < 3 {
+		t.Fatalf("found only %d service models", len(models))
+	}
+	for _, model := range models {
+		dir := filepath.Dir(model)
+		files, err := Generate(mustRead(t, model), "api")
 		if err != nil {
 			t.Fatal(err)
 		}
 		for name, want := range files {
-			got, err := os.ReadFile(filepath.Join("../generated", service, name))
+			got, err := os.ReadFile(filepath.Join(dir, "api", name))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if !bytes.Equal(got, want) {
-				t.Errorf("%s/%s is stale: run make generate", service, name)
+				t.Errorf("%s/api/%s is stale: run make generate", dir, name)
 			}
 		}
 	}
-	files, err := Generate(mustRead(t, "../models/sqs.json"), "sqs")
+	files, err := Generate(mustRead(t, "../services/sqs/model.json"), "api")
 	if err != nil {
 		t.Fatal(err)
 	}

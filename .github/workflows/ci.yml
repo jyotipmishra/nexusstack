@@ -31,7 +31,7 @@ jobs:
       - run: make check
       - run: make coverage
       - name: Generated code matches the API model
-        run: make generate && git diff --exit-code providers/aws/generated
+        run: make generate && git diff --exit-code providers/aws/services
       - name: Go module files are tidy
         run: go mod tidy && git diff --exit-code go.mod go.sum
 

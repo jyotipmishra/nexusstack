@@ -63,11 +63,11 @@ func fixture(t *testing.T) Repo {
 	t.Helper()
 	r := Repo{Root: t.TempDir()}
 	for path, content := range map[string]string{
-		"go.mod":                                             "module example.test/m\n\ngo 1.27\n",
-		"Makefile":                                           "mutation:\n\t./scripts/mutation.sh 90 ./kernel/alpha\n",
-		"kernel/alpha/a.go":                                  "package alpha\n",
-		"kernel/plain.go":                                    "package kernel\n",
-		"providers/aws/generated/svc/ops_gen.go":             generated,
+		"go.mod":            "module example.test/m\n\ngo 1.27\n",
+		"Makefile":          "mutation:\n\t./scripts/mutation.sh 90 ./kernel/alpha\n",
+		"kernel/alpha/a.go": "package alpha\n",
+		"kernel/plain.go":   "package kernel\n",
+		"providers/aws/services/svc/api/ops_gen.go":          generated,
 		"providers/aws/services/svc/svc.go":                  serviceSource,
 		"providers/aws/services/svc/svc_test.go":             serviceTests,
 		"providers/aws/services/svc/conformance.json":        conformance,
@@ -297,8 +297,8 @@ func TestCheckCannotRun(t *testing.T) {
 	for name, breakIt := range map[string]func(*testing.T, Repo){
 		"no services":          func(t *testing.T, r Repo) { remove(t, r, "providers/aws/services") },
 		"bad e2e test":         func(t *testing.T, r Repo) { write(t, r, "test/e2e/bad_test.go", "not go") },
-		"no generated code":    func(t *testing.T, r Repo) { remove(t, r, "providers/aws/generated/svc") },
-		"bad generated code":   func(t *testing.T, r Repo) { write(t, r, "providers/aws/generated/svc/bad.go", "not go") },
+		"no generated code":    func(t *testing.T, r Repo) { remove(t, r, "providers/aws/services/svc/api") },
+		"bad generated code":   func(t *testing.T, r Repo) { write(t, r, "providers/aws/services/svc/api/bad.go", "not go") },
 		"no conformance file":  func(t *testing.T, r Repo) { remove(t, r, "providers/aws/services/svc/conformance.json") },
 		"bad conformance file": func(t *testing.T, r Repo) { write(t, r, "providers/aws/services/svc/conformance.json", "{") },
 		"bad service source":   func(t *testing.T, r Repo) { write(t, r, "providers/aws/services/svc/bad.go", "not go") },
@@ -329,7 +329,7 @@ func TestCheckCannotRun(t *testing.T) {
 
 func TestHandlerMustBeAnInterface(t *testing.T) {
 	r := fixture(t)
-	write(t, r, "providers/aws/generated/svc/ops_gen.go", "package svc\n\ntype Other struct{}\ntype Handler struct{}\n")
+	write(t, r, "providers/aws/services/svc/api/ops_gen.go", "package svc\n\ntype Other struct{}\ntype Handler struct{}\n")
 	if _, err := r.apiOperations("svc"); err == nil || !strings.Contains(err.Error(), "no generated Handler") {
 		t.Fatalf("err = %v", err)
 	}
@@ -337,7 +337,7 @@ func TestHandlerMustBeAnInterface(t *testing.T) {
 
 func TestUnusualMethodsAreSkipped(t *testing.T) {
 	r := fixture(t)
-	write(t, r, "providers/aws/generated/svc/ops_gen.go", `package svc
+	write(t, r, "providers/aws/services/svc/api/ops_gen.go", `package svc
 
 type Handler interface {
 	fmt.Stringer
@@ -373,7 +373,7 @@ func TestCoverageDocFailures(t *testing.T) {
 		t.Error("expected checkCoverageDoc to report it")
 	}
 	r = fixture(t)
-	remove(t, r, "providers/aws/generated/svc")
+	remove(t, r, "providers/aws/services/svc/api")
 	if _, err := r.CoverageDoc(); err == nil {
 		t.Error("expected a failure with no generated code")
 	}
@@ -411,7 +411,7 @@ func TestNewOperationCreatesAValidStub(t *testing.T) {
 		if _, err := parser.ParseFile(token.NewFileSet(), path, src, 0); err != nil {
 			t.Fatalf("%s doesn't parse: %v\n%s", path, err, src)
 		}
-		if !strings.Contains(string(src), "example.test/m/providers/aws/generated/svc") {
+		if !strings.Contains(string(src), "example.test/m/providers/aws/services/svc/api") {
 			t.Fatalf("%s has the wrong import:\n%s", path, src)
 		}
 	}
@@ -461,10 +461,8 @@ func TestNewOperationFailures(t *testing.T) {
 	}
 
 	r = fixture(t)
-	for _, from := range []string{"generated", "services"} {
-		if err := os.Rename(r.path("providers/aws", from, "svc"), r.path("providers/aws", from, "1bad")); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Rename(r.path("providers/aws/services/svc"), r.path("providers/aws/services/1bad")); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := r.NewOperation("1bad", "Planned"); err == nil || !strings.Contains(err.Error(), "format") {
 		t.Errorf("err = %v", err)

@@ -2,8 +2,75 @@
 // The preview server forwards admin API calls, adding the token for /api/ itself, so the
 // browser never sees it. A second preview server has no token, as a browser would today.
 import { readdirSync, readFileSync } from "node:fs";
+import type { Page } from "@playwright/test";
 import { ports } from "../playwright.config.ts";
+import { hrefFor, routes } from "../src/routes.ts";
 import { expect, expectAccessible, settled, test } from "./fixtures.ts";
+
+// A live build must never show example data. These values exist only in the example data.
+const exampleValues = [
+  "Example data",
+  "6,523",
+  "7 of 9",
+  "orders-dlq has 4",
+  "2.4 GB",
+  "orders-dlq",
+  "notifications",
+  "invoices-dev",
+  "assets-local",
+  "cust-1001",
+  "create-order",
+  "POST /orders",
+  "before-migration",
+  "us-east-1",
+  "000000000000",
+  "Local admin",
+];
+
+async function expectNoExampleData(page: Page) {
+  const text = await page.locator("body").innerText();
+  for (const value of exampleValues) expect(text, `shows "${value}"`).not.toContain(value);
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  for (const width of [1280, 390]) {
+    test.describe(`${colorScheme} theme at ${width}px`, () => {
+      test.use({ colorScheme, viewport: { width, height: 900 } });
+
+      for (const route of routes) {
+        test(`${route.label} shows no example data and passes axe`, async ({ page }) => {
+          await page.goto(`/${hrefFor(route.id)}`);
+          await expect(page.getByRole("heading", { level: 1, name: route.label })).toBeVisible();
+          await settled(page);
+          // The instance runs SQS, STS and IAM, so the S3, DynamoDB and Lambda screens say they aren't built.
+          const notBuilt = route.service !== undefined && route.service !== "sqs";
+          await expect(page.getByText(notBuilt ? "Not built yet." : "Not available yet.", { exact: true }).first()).toBeVisible();
+          await expect(page.getByText("Region and account not available yet")).toBeVisible();
+          if (route.id === "overview") await expect(page.getByRole("region", { name: "Server" }).getByText("Responding")).toBeVisible();
+          await expectNoExampleData(page);
+          await expectAccessible(page, `live ${route.label}, ${colorScheme}, ${width}px`);
+        });
+      }
+
+      test("search shows no example resources and passes axe", async ({ page }) => {
+        await page.goto("/");
+        await page.getByRole("searchbox", { name: "Search resources" }).fill("orders");
+        const results = page.getByRole("region", { name: "Search results" });
+        await expect(results.getByText(/doesn't provide a list of resources to search/)).toBeVisible();
+        await expectNoExampleData(page);
+        await expectAccessible(page, `live search, ${colorScheme}, ${width}px`);
+      });
+    });
+  }
+}
+
+test("the live bundle contains no example data", () => {
+  const files = readdirSync("dist-live/assets").filter((f) => f.endsWith(".js"));
+  for (const f of files) {
+    const js = readFileSync(`dist-live/assets/${f}`, "utf8");
+    for (const value of ["orders-dlq", "invoices-dev", "000000000000", "before-migration"]) expect(js).not.toContain(value);
+  }
+});
 
 const adminUrl = `http://127.0.0.1:${ports.nexusAdmin}`;
 const token = () => readFileSync(".e2e-nexus/admin-token", "utf8").trim();
@@ -26,14 +93,22 @@ test("shows the real instance's health, readiness and coverage", async ({ page, 
   await expect(server.getByText("Responding")).toBeVisible();
   await expect(server.getByText("Ready", { exact: true })).toBeVisible();
   await expect(server.getByText("All healthy")).toBeVisible();
-  await expect(page.getByText(/Server status is live from the admin API/)).toBeVisible();
+  await expect(page.getByText(/Live build\. Server status comes from the admin API/)).toBeVisible();
 
   const table = page.getByRole("table", { name: "API coverage by service" });
   for (const service of real.services) {
     const row = table.getByRole("row").filter({ hasText: service.name });
     const counts = ["full", "partial", "stub", "none"].map((l) => String(service.operations[l] ?? 0));
-    await expect(row.getByRole("cell")).toHaveText([service.name, ...counts]);
+    await expect(row.getByRole("cell")).toHaveText([service.name, "Running", ...counts]);
   }
+  // Every service the dashboard has a screen for, but the instance doesn't run, is marked as not built.
+  const nav = page.getByRole("navigation", { name: "Main" });
+  for (const route of routes.filter((r) => r.service !== undefined && !real.services.some((s) => s.name === r.service))) {
+    await expect(table.getByRole("row").filter({ hasText: route.service! })).toContainText("Not built yet");
+    // Chromium separates the label and the hidden text with a space, as screen readers do.
+    await expect(nav.getByRole("link", { name: new RegExp(`^${route.label} ?, not built yet$`) })).toBeVisible();
+  }
+  await expect(nav.getByRole("link", { name: "SQS", exact: true })).toBeVisible();
 
   expect(sent, "requests from the browser that carried a token").toEqual([]);
   await expectAccessible(page, "live overview");

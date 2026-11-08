@@ -4,6 +4,7 @@ import { createApi } from "./index.ts";
 import { createMockApi } from "./mock.ts";
 import { exampleSeed } from "./mockData.ts";
 import { ApiError } from "./types.ts";
+import { createUnavailableResources } from "./unavailable.ts";
 
 const now = new Date(2026, 10, 8, 14, 22, 0);
 const later = new Date(2026, 10, 8, 15, 0, 0);
@@ -154,15 +155,35 @@ describe("createApi", () => {
     expect(JSON.stringify(await createApi().resources.listLogs())).toContain("__nexusXss");
   });
 
-  it("reads server status from the admin API in a live build", async () => {
+  it("reads server status from the admin API in a live build, with no example data", async () => {
     vi.stubEnv("VITE_NEXUS_API", "live");
     const fetch = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ status: "ok" }))));
     vi.stubGlobal("fetch", fetch);
     const api = createApi();
     expect(api.status.source).toBe("live");
-    expect(api.resources.source).toBe("example");
+    expect(api.resources.source).toBe("unavailable");
     await api.status.getHealth();
     expect(fetch).toHaveBeenCalledWith("/health", expect.objectContaining({ credentials: "same-origin" }));
+    expect(await reason(api.resources.listQueues())).toBe("unavailable");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("unavailable resources", () => {
+  it("refuse every call, naming what the server doesn't provide yet", async () => {
+    const api = createUnavailableResources();
+    expect(api.source).toBe("unavailable");
+    const methods = Object.entries(api).filter((entry): entry is [string, () => Promise<unknown>] => typeof entry[1] === "function");
+    expect(methods).toHaveLength(24);
+    for (const [, call] of methods) {
+      const error = await call().then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(error).toBeInstanceOf(ApiError);
+      expect((error as ApiError).reason).toBe("unavailable");
+      expect((error as ApiError).message).toMatch(/^NexusStack doesn't provide .+ to the dashboard yet\.$/);
+    }
+    await expect(api.listQueues()).rejects.toThrow("NexusStack doesn't provide queues to the dashboard yet.");
   });
 });

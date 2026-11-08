@@ -109,13 +109,17 @@ describe("overview server panel", () => {
     expect(screen.getByText(/Not from your instance/)).toBeInTheDocument();
   });
 
-  it("labels live server status, and counts missing levels as zero", async () => {
+  it("labels live server status, counts missing levels as zero, and lists services that aren't built", async () => {
     renderApp("#/", withStatus(healthyLive));
     const panel = (await screen.findByRole("heading", { name: "Server" })).closest("section")!;
     expect(within(panel).getByText("Live from the admin API")).toBeInTheDocument();
     expect(screen.getByText(/Server status is live from the admin API/)).toBeInTheDocument();
     await within(panel).findByRole("table", { name: "API coverage by service" });
-    expect(rowsOf("API coverage by service")[0]).toHaveTextContent("sqs2000");
+    const rows = rowsOf("API coverage by service").map((r) => r.textContent);
+    expect(rows).toEqual([
+      "sqsRunning2000",
+      ...["s3", "dynamodb", "lambda"].map((name) => `${name}Not built yet${"–Not built".repeat(4)}`),
+    ]);
   });
 
   it("shows degraded readiness and failing background tasks", async () => {
@@ -130,7 +134,10 @@ describe("overview server panel", () => {
     expect(await screen.findByText("Degraded")).toBeInTheDocument();
     expect(screen.getByText("sqs, outbox")).toBeInTheDocument();
     expect(await screen.findByText("Failing: outbox")).toBeInTheDocument();
-    expect(screen.getByText("The server reports no services.")).toBeInTheDocument();
+    // A server that reports no services runs none of the ones the dashboard has screens for.
+    const table = await screen.findByRole("table", { name: "API coverage by service" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.firstChild?.textContent)).toEqual(["s3", "dynamodb", "sqs", "lambda"]);
   });
 
   it("explains each request that fails, such as status needing sign-in", async () => {

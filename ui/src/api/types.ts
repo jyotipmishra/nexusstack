@@ -182,8 +182,14 @@ export interface ActivityEntry {
   actor: string;
 }
 
+/**
+ * Where resource data comes from: the example mock, or nowhere, because the server doesn't
+ * provide it yet. A live build never shows example data.
+ */
+export type ResourceSource = "example" | "unavailable";
+
 export interface ResourceApi {
-  readonly source: DataSource;
+  readonly source: ResourceSource;
   getAccount(): Promise<{ region: string; account: string }>;
   getOverview(): Promise<Overview>;
   listResources(): Promise<Resource[]>;
@@ -237,4 +243,13 @@ export class ApiError extends Error {
   }
 }
 
-export type ApiErrorReason = "unauthorized" | "forbidden" | "unreachable" | "invalid" | "failed" | "conflict" | "not-found";
+export type ApiErrorReason =
+  | "unauthorized"
+  | "forbidden"
+  | "unreachable"
+  | "invalid"
+  | "failed"
+  | "conflict"
+  | "not-found"
+  // The server doesn't provide this data to the dashboard yet.
+  | "unavailable";

@@ -8,9 +8,9 @@ This product includes third-party material, listed below.
 --------------------------------------------------------------------------------
 AWS API models
 
-The files in providers/aws/models/ are Smithy API models from the AWS SDK for
-Go v2 (https://github.com/aws/aws-sdk-go-v2), licensed under the Apache
-License, Version 2.0. Its NOTICE file reads:
+The model.json files in providers/aws/services/*/ are Smithy API models from
+the AWS SDK for Go v2 (https://github.com/aws/aws-sdk-go-v2), licensed under
+the Apache License, Version 2.0. Its NOTICE file reads:
 
 AWS SDK for Go
 Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.

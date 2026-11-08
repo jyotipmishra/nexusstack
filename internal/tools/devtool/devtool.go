@@ -89,7 +89,7 @@ func identOf(field *ast.Field) string {
 
 // apiOperations reads the operations in a service's API from its generated code.
 func (r Repo) apiOperations(service string) ([]operation, error) {
-	files, err := parseGo(r.path("providers", "aws", "generated", service), false)
+	files, err := parseGo(filepath.Join(r.servicesDir(), service, "api"), false)
 	if err != nil {
 		return nil, err
 	}
@@ -612,7 +612,7 @@ import (
 func (s *Service) %[4]s(_ context.Context, _ *gen.%[5]s) (*gen.%[6]s, error) {
 	return nil, awserr.NotImplemented(%[1]q, %[4]q)
 }
-`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/awserr", op.name, op.input, op.output)
+`, service, module+"/providers/aws/services/"+service+"/api", module+"/providers/aws/awserr", op.name, op.input, op.output)
 }
 
 func testTemplate(service, module string, op operation) string {
@@ -636,5 +636,5 @@ func Test%[4]sIsNotImplementedYet(t *testing.T) {
 		t.Fatalf("err = %%v", err)
 	}
 }
-`, service, module+"/providers/aws/generated/"+service, module+"/providers/aws/awserr", op.name, op.input)
+`, service, module+"/providers/aws/services/"+service+"/api", module+"/providers/aws/awserr", op.name, op.input)
 }

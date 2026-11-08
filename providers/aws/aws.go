@@ -11,14 +11,14 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
-	geniam "github.com/jyotipmishra/nexusstack/providers/aws/generated/iam"
-	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
-	gensts "github.com/jyotipmishra/nexusstack/providers/aws/generated/sts"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam"
+	geniam "github.com/jyotipmishra/nexusstack/providers/aws/services/iam/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
+	gensqs "github.com/jyotipmishra/nexusstack/providers/aws/services/sqs/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sts"
+	gensts "github.com/jyotipmishra/nexusstack/providers/aws/services/sts/api"
 )
 
 // DefaultAccount is the account every caller belongs to until accounts are modeled.

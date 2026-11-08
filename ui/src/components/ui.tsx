@@ -260,11 +260,15 @@ export function PageHead({
   subtitle,
   actions,
   sourceNote,
+  liveNote,
 }: {
   title: string;
   subtitle: ReactNode;
   actions?: ReactNode;
+  /** Replaces the default note under the title about example data. */
   sourceNote?: ReactNode;
+  /** In a live build: what the page can and can't show. Replaces the example-data note. */
+  liveNote?: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -282,11 +286,26 @@ export function PageHead({
         </div>
         {actions ? <div className="flex flex-wrap gap-2">{actions}</div> : null}
       </div>
-      <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <Tag>Example data</Tag>
-        {sourceNote ?? "Not from your instance. The server doesn't provide this yet, and changes last until you reload."}
-      </p>
+      {liveNote === undefined ? (
+        <p className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <Tag>Example data</Tag>
+          {sourceNote ?? "Not from your instance. The server doesn't provide this yet, and changes last until you reload."}
+        </p>
+      ) : (
+        <p className="text-sm text-muted">{liveNote}</p>
+      )}
     </div>
+  );
+}
+
+/** Data the server doesn't provide yet. Shown in a live build instead of example data. */
+export function NotAvailable({ message, title = "Not available yet." }: { message: string; title?: string }) {
+  return (
+    <Note tone="info">
+      <span className="min-w-0 flex-1">
+        <b className="font-semibold">{title}</b> {message}
+      </span>
+    </Note>
   );
 }
 
@@ -294,13 +313,32 @@ export function errorMessage(error: unknown): string {
   return error instanceof ApiError ? error.message : "Something went wrong. Try again.";
 }
 
-/** Shows loading and error states, then the content once the data has arrived. */
-export function Loaded<T>({ query, children }: { query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
+/**
+ * Shows loading and error states, then the content once the data has arrived. Data the
+ * server doesn't provide yet shows as "Not available yet", with no retry.
+ */
+export function Loaded<T>({
+  query,
+  children,
+  inPanel,
+}: {
+  query: UseQueryResult<T>;
+  children: (data: T) => ReactNode;
+  /** Pads the "not available" state to sit inside a panel. */
+  inPanel?: boolean;
+}) {
   if (query.isPending) {
     return (
       <p role="status" className="p-4 text-muted">
         Loading…
       </p>
+    );
+  }
+  if (query.isError && query.error instanceof ApiError && query.error.reason === "unavailable") {
+    return (
+      <div className={inPanel ? "p-4" : undefined}>
+        <NotAvailable message={query.error.message} />
+      </div>
     );
   }
   if (query.isError) {

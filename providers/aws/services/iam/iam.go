@@ -24,8 +24,8 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
-	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/iam"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
+	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/iam/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam/policy"
 )
 

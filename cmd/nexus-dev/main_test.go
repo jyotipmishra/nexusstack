@@ -13,13 +13,13 @@ func fixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	for path, content := range map[string]string{
-		"go.mod":                                 "module example.test/m\n",
-		"Makefile":                               "\n",
-		"kernel/plain.go":                        "package kernel\n",
-		"test/e2e/e_test.go":                     "package e2e\n",
-		"docs/.keep":                             "",
-		"providers/aws/generated/svc/ops_gen.go": "package svc\n\ntype Handler interface {\n\tDo(context.Context, *In) (*Out, error)\n}\n",
-		"providers/aws/services/svc/svc.go":      "package svc\n",
+		"go.mod":             "module example.test/m\n",
+		"Makefile":           "\n",
+		"kernel/plain.go":    "package kernel\n",
+		"test/e2e/e_test.go": "package e2e\n",
+		"docs/.keep":         "",
+		"providers/aws/services/svc/api/ops_gen.go":   "package svc\n\ntype Handler interface {\n\tDo(context.Context, *In) (*Out, error)\n}\n",
+		"providers/aws/services/svc/svc.go":           "package svc\n",
 		"providers/aws/services/svc/conformance.json": `{"operations":{}}`,
 	} {
 		full := filepath.Join(root, path)

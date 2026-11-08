@@ -2,19 +2,26 @@
 
 The web dashboard described in the [dashboard spec](../docs/DASHBOARD.md): React, TypeScript in strict mode, Vite, Tailwind, TanStack Query and Radix.
 
-**Status:** all nine screens are built, but the server has endpoints for only one part of one screen. Everything else shows **example data**, and the dashboard labels it that way on every screen. Nothing is embedded in the `nexus` binary yet.
+**Status:** all nine screens are built, but the server has endpoints for only one part of one screen. There are two builds. The default build shows **example data** everywhere, for design work, and labels it on every screen. A live build (`VITE_NEXUS_API=live`) shows only what the server provides, and says "Not available yet" everywhere else. Nothing is embedded in the `nexus` binary yet.
 
 ## What's real and what's example data
 
-| Data                                                                                                       | Source                                                                                                                    |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Server health, readiness and API coverage on the Overview screen                                           | **Real** in a live build, from `GET /health`, `GET /ready` and `GET /api/v1/status`. Example data otherwise               |
-| Everything else: S3, DynamoDB, SQS, Lambda, traces, logs, snapshots, security, search and the activity log | **Example data** from the mock in `src/api/mock.ts`, matching the approved design. Changes you make last until you reload |
+| Data                                                                          | Default build                                                      | Live build                                                          |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| Server health, readiness and API coverage on the Overview screen              | Example data                                                       | **Real**, from `GET /health`, `GET /ready` and `GET /api/v1/status` |
+| Overview figures, alerts and the Services table                               | Example data                                                       | Not available yet                                                   |
+| Region and account in the top bar, resource counts in the sidebar, and search | Example data                                                       | Not available yet                                                   |
+| S3, DynamoDB, SQS, Lambda, Traces, Logs, Snapshots and Security screens       | Example data, with working controls. Changes last until you reload | Not available yet, with no controls                                 |
 
-All data access goes through one typed interface, `DashboardApi` in `src/api/types.ts`. Screens never call `fetch`. There are two implementations:
+A live build never shows example data, because invented figures beside real ones mislead. Its bundle doesn't contain the example data at all.
 
-- `src/api/admin.ts` is the real admin API client. It checks the shape of every response, and it never sends a token: the spec has the browser hold an HttpOnly session cookie instead.
-- `src/api/mock.ts` serves example data from memory and marks it as `source: "example"`.
+A live build also marks the services the server doesn't run. S3, DynamoDB and Lambda say "Not built" in the sidebar, appear as "Not built yet" in the Server panel's coverage table, and their screens say "Not built yet" instead of "Not available yet". The check reads the server's status, so a service loses the label as soon as the server reports it.
+
+All data access goes through one typed interface, `DashboardApi` in `src/api/types.ts`. Screens never call `fetch`. There are three implementations:
+
+- `src/api/admin.ts` is the real admin API client, used for server status in a live build. It checks the shape of every response, and it never sends a token: the spec has the browser hold an HttpOnly session cookie instead.
+- `src/api/unavailable.ts` answers every resource call in a live build with an "unavailable" error, naming what the server doesn't provide yet. The UI shows that as "Not available yet".
+- `src/api/mock.ts` serves example data from memory in the default build, and marks it as `source: "example"`.
 
 ## Develop
 
@@ -54,6 +61,8 @@ The dashboard displays data that attackers can control, so it follows the spec's
 - The only thing stored in the browser is the theme choice.
 
 The end-to-end tests serve the build with the headers in `security-headers.ts`. A hostile build (`vite build --mode hostile`) seeds script payloads into stored objects, queue messages, table items, logs, traces and the activity log, and the tests check that none of them runs, no dangerous element or event handler appears, and the CSP reports no violation. A control test injects scripts and styles on purpose and confirms the CSP blocks them, so a clean run means something. The production build doesn't contain the hostile data.
+
+The live end-to-end tests run against a real NexusStack instance. On every screen, in both themes and at phone width, they check that no example value appears and that axe finds no violations.
 
 ## What the backend needs to provide
 

@@ -22,8 +22,8 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
-	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/sqs"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
+	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/sqs/api"
 )
 
 type env struct {

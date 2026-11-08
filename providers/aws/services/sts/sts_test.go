@@ -19,7 +19,7 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
-	gen "github.com/jyotipmishra/nexusstack/providers/aws/generated/sts"
+	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/sts/api"
 )
 
 const (

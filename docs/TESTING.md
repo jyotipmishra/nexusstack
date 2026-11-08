@@ -205,7 +205,7 @@ The process is automated so that doing it correctly is the easy path.
 nexus-dev new operation sqs ChangeMessageVisibility
 ```
 
-This creates a handler and its test, in `op_change_message_visibility.go` and its test file, leaving the operation at level `none`. Until someone implements it, the operation returns a clear "not implemented" error. When it has real behavior, declare it in the service's `conformance.json`, naming the tests that prove it, then run `nexus-dev coverage`.
+This creates a handler and its test, in `op_change_message_visibility.go` and its test file, leaving the operation at level `none`. Until someone implements it, the operation returns a clear "not implemented" error. When it has real behavior, declare it in the service's `conformance.json`, naming the tests that prove it, then run `nexus-dev coverage`. SDK tests for a service go in `test/e2e/<service>_test.go`.
 
 ### Requirements enforced by CI
 

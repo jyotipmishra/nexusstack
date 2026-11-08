@@ -7,6 +7,7 @@ import { ApiProvider, NoticeProvider, useApi, useNotice } from "./context.tsx";
 import { plural } from "./lib/format.ts";
 import { useTheme, type Theme } from "./lib/theme.ts";
 import { groups, hrefFor, requestFocusFor, routes, useLocation } from "./routes.ts";
+import { useServiceBuilt } from "./services.ts";
 import { DynamoDbScreen } from "./screens/DynamoDb.tsx";
 import { LambdaScreen } from "./screens/Lambda.tsx";
 import { LogsScreen } from "./screens/Logs.tsx";
@@ -16,6 +17,7 @@ import { SecurityScreen } from "./screens/Security.tsx";
 import { SnapshotsScreen } from "./screens/Snapshots.tsx";
 import { SqsScreen } from "./screens/Sqs.tsx";
 import { TracesScreen } from "./screens/Traces.tsx";
+import { UnavailableScreen } from "./screens/Unavailable.tsx";
 
 export interface ScreenProps {
   param: string | undefined;
@@ -57,6 +59,8 @@ function Shell() {
   const [query, setQuery] = useState("");
   const main = useRef<HTMLElement>(null);
   const Screen = screens[location.screen];
+  // A live build shows no example data, so screens the server can't fill yet say so instead.
+  const live = useApi().resources.source === "unavailable";
 
   return (
     <div className="flex min-h-dvh flex-col wide:flex-row">
@@ -73,7 +77,11 @@ function Shell() {
         <main ref={main} tabIndex={-1} className="flex flex-col gap-5 p-4 focus:outline-none wide:p-6">
           {query.trim() ? <SearchResults query={query} onClear={() => setQuery("")} /> : null}
           <ScreenNotice screen={location.screen} />
-          <Screen key={location.screen} param={location.param} />
+          {live && location.screen !== "overview" ? (
+            <UnavailableScreen key={location.screen} screen={location.screen} />
+          ) : (
+            <Screen key={location.screen} param={location.param} />
+          )}
         </main>
       </div>
     </div>
@@ -88,6 +96,7 @@ function useResources() {
 function Sidebar({ current, onNavigate }: { current: ScreenId; onNavigate: () => void }) {
   const resources = useResources();
   const count = (kind: ResourceKind) => resources.data?.filter((r) => r.kind === kind).length;
+  const built = useServiceBuilt();
 
   return (
     <nav
@@ -120,6 +129,7 @@ function Sidebar({ current, onNavigate }: { current: ScreenId; onNavigate: () =>
               .map((r) => {
                 const on = r.id === current;
                 const n = r.counts ? count(r.counts) : undefined;
+                const notBuilt = r.service !== undefined && built(r.service) === false;
                 return (
                   <a
                     key={r.id}
@@ -133,7 +143,12 @@ function Sidebar({ current, onNavigate }: { current: ScreenId; onNavigate: () =>
                   >
                     <Icon d={r.icon} size={16} />
                     {r.label}
-                    {n === undefined ? null : (
+                    {notBuilt ? (
+                      <span className="ml-auto pl-1 text-xs font-normal text-muted">
+                        <span aria-hidden="true">Not built</span>
+                        <span className="sr-only">, not built yet</span>
+                      </span>
+                    ) : n === undefined ? null : (
                       <span className="ml-auto pl-1 text-xs font-normal text-muted tabular-nums">
                         <span aria-hidden="true">{n}</span>
                         <span className="sr-only">{`, ${plural(n, kinds[r.counts!].one, kinds[r.counts!].many)}`}</span>
@@ -173,13 +188,15 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (q: string) => voi
         />
       </label>
       <div className="flex items-center gap-1.5 text-md text-muted">
-        <Tag>Example data</Tag>
+        {api.resources.source === "example" ? <Tag>Example data</Tag> : null}
         {account.data ? (
           <>
             <span className="font-mono text-sm">{account.data.region}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono text-sm">{account.data.account}</span>
           </>
+        ) : account.isError ? (
+          <span>Region and account not available yet</span>
         ) : null}
       </div>
       <ToggleGroup.Root
@@ -221,7 +238,7 @@ function SearchResults({ query, onClear }: { query: string; onClear: () => void 
         <PanelTitle>{`Results for “${query.trim()}”`}</PanelTitle>
         <Button onClick={onClear}>Clear</Button>
       </PanelHead>
-      <Loaded query={resources}>
+      <Loaded query={resources} inPanel>
         {(all) => {
           const hits = all.filter((r) => r.name.toLowerCase().includes(needle));
           return hits.length === 0 ? (

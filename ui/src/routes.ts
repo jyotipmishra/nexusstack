@@ -11,20 +11,37 @@ export interface Route {
   icon: string;
   /** The kind of resource counted next to the label. */
   counts?: ResourceKind;
+  /** The service this screen manages, by the name the server reports it under. */
+  service?: string;
 }
 
 export const routes: readonly Route[] = [
   { id: "overview", label: "Overview", group: "Home", icon: "M3 11l9-7 9 7M5 10v10h14V10" },
-  { id: "s3", label: "S3", group: "Services", counts: "bucket", icon: "M4 7c0-3 16-3 16 0l-2 13c0 2-12 2-12 0zM4 7c0 3 16 3 16 0" },
+  {
+    id: "s3",
+    label: "S3",
+    group: "Services",
+    counts: "bucket",
+    service: "s3",
+    icon: "M4 7c0-3 16-3 16 0l-2 13c0 2-12 2-12 0zM4 7c0 3 16 3 16 0",
+  },
   {
     id: "dynamodb",
     label: "DynamoDB",
     group: "Services",
     counts: "table",
+    service: "dynamodb",
     icon: "M4 6c0-4 16-4 16 0v12c0 4-16 4-16 0zM4 6c0 4 16 4 16 0M4 12c0 4 16 4 16 0",
   },
-  { id: "sqs", label: "SQS", group: "Services", counts: "queue", icon: "M3 6h18M3 12h18M3 18h12" },
-  { id: "lambda", label: "Lambda", group: "Services", counts: "function", icon: "M6 20c4 0 4-16 8-16M7 11h8M13 20l6-8M13 12l6 8" },
+  { id: "sqs", label: "SQS", group: "Services", counts: "queue", service: "sqs", icon: "M3 6h18M3 12h18M3 18h12" },
+  {
+    id: "lambda",
+    label: "Lambda",
+    group: "Services",
+    counts: "function",
+    service: "lambda",
+    icon: "M6 20c4 0 4-16 8-16M7 11h8M13 20l6-8M13 12l6 8",
+  },
   { id: "traces", label: "Traces", group: "Observe", icon: "M4 5h10M8 12h12M6 19h8" },
   { id: "logs", label: "Logs", group: "Observe", icon: "M6 3h9l4 4v14H6zM9 12h7M9 16h7" },
   { id: "snapshots", label: "Snapshots", group: "Manage", icon: "M12 7v5l3 2M4 12a8 8 0 1 0 2.5-5.8L4 8.5V4" },

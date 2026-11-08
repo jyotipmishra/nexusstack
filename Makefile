@@ -9,10 +9,11 @@ FOUNDATIONS := ./kernel/... ./providers/aws/protocols/... ./internal/tools/...
 
 all: lint check coverage
 
+# Each service folder holds its AWS model, and its generated code goes in its api/ folder.
 generate:
-	go run ./cmd/nexus-codegen providers/aws/models/sqs.json sqs providers/aws/generated/sqs
-	go run ./cmd/nexus-codegen providers/aws/models/sts.json sts providers/aws/generated/sts
-	go run ./cmd/nexus-codegen providers/aws/models/iam.json iam providers/aws/generated/iam
+	for dir in providers/aws/services/*/; do \
+		go run ./cmd/nexus-codegen "$${dir}model.json" api "$${dir}api" || exit 1; \
+	done
 
 # Feature gates: a new operation, connection, parser or kernel package can't skip its tests.
 check:
@@ -62,7 +63,7 @@ mutation:
 	./scripts/mutation.sh 90 ./kernel/clock
 	./scripts/mutation.sh 90 ./kernel/secret
 	./scripts/mutation.sh 90 ./kernel/tlsca
-	./scripts/mutation.sh 90 ./providers/aws '(codegen|generated|protocols|services)/'
+	./scripts/mutation.sh 90 ./providers/aws '(awserr|codegen|protocols|services)/'
 	./scripts/mutation.sh 90 ./kernel/blob
 	./scripts/mutation.sh 90 ./kernel/scheduler
 	./scripts/mutation.sh 90 ./kernel/events
@@ -71,9 +72,9 @@ mutation:
 	./scripts/mutation.sh 90 ./providers/aws/protocols/awsquery
 	./scripts/mutation.sh 90 ./providers/aws/awserr
 	./scripts/mutation.sh 90 ./ingress
-	./scripts/mutation.sh 80 ./providers/aws/services/sqs
-	./scripts/mutation.sh 80 ./providers/aws/services/sts
-	./scripts/mutation.sh 80 ./providers/aws/services/iam
+	./scripts/mutation.sh 80 ./providers/aws/services/sqs 'api/'
+	./scripts/mutation.sh 80 ./providers/aws/services/sts 'api/'
+	./scripts/mutation.sh 80 ./providers/aws/services/iam '(api|policy)/'
 	./scripts/mutation.sh 90 ./providers/aws/services/iam/policy
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool

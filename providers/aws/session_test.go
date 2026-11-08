@@ -17,7 +17,7 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
-	gensts "github.com/jyotipmishra/nexusstack/providers/aws/generated/sts"
+	gensts "github.com/jyotipmishra/nexusstack/providers/aws/services/sts/api"
 )
 
 // started returns a provider whose services are running, with a fake clock.
