@@ -136,14 +136,29 @@ func (s *Service) UpdateTimeToLive(ctx context.Context, in *gen.UpdateTimeToLive
 		case !*spec.Enabled && t.ttl != spec.AttributeName:
 			return validation("TimeToLive is active on a different AttributeName: current AttributeName is %s", t.ttl)
 		}
-		t.ttl = ""
+		ttl := ""
 		if *spec.Enabled {
-			t.ttl = spec.AttributeName
+			ttl = spec.AttributeName
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tables SET ttl_attribute = ? WHERE id = ?`, t.ttl, t.rowID); err != nil {
-			return err
+		// A version 2019.11.21 global table has the same TTL setting in every replica.
+		targets := []table{t}
+		if t.global.Version == versionCurrent {
+			replicas, err := replicasOf(ctx, tx, t)
+			if err != nil {
+				return err
+			}
+			targets = append(targets, replicas...)
 		}
-		return setExpiry(ctx, tx, t)
+		for _, r := range targets {
+			r.ttl = ttl
+			if _, err := tx.ExecContext(ctx, `UPDATE tables SET ttl_attribute = ? WHERE id = ?`, r.ttl, r.rowID); err != nil {
+				return err
+			}
+			if err := setExpiry(ctx, tx, r); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

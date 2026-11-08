@@ -40,6 +40,16 @@
         "TestBackups"
       ]
     },
+    "CreateGlobalTable": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added. The global table is active at once.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableValidation"
+      ]
+    },
     "CreateTable": {
       "level": "partial",
       "gaps": "Tables, indexes and streams are active at once. Global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
@@ -130,6 +140,26 @@
         "TestLimitsAndEndpoints"
       ]
     },
+    "DescribeGlobalTable": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableValidation"
+      ]
+    },
+    "DescribeGlobalTableSettings": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added. Auto scaling settings aren't reported.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableSettings"
+      ]
+    },
     "DescribeLimits": {
       "level": "partial",
       "gaps": "Returns AWS's default quotas, which aren't enforced locally.",
@@ -152,7 +182,7 @@
     },
     "DescribeTableReplicaAutoScaling": {
       "level": "partial",
-      "gaps": "Tables have no replicas yet, so there's nothing to scale; settings are accepted but have no effect.",
+      "gaps": "Replicas are reported, but auto scaling isn't set up and settings have no effect, as capacity isn't limited locally.",
       "sdkTests": [
         "TestSDKDynamoDBAdministration"
       ],
@@ -228,6 +258,16 @@
       ],
       "errorTests": [
         "TestContributorInsights"
+      ]
+    },
+    "ListGlobalTables": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added. Lists the account's global tables in every region unless RegionName is given.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableValidation"
       ]
     },
     "ListTables": {
@@ -370,6 +410,26 @@
         "TestContributorInsights"
       ]
     },
+    "UpdateGlobalTable": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added. Replicas are added and removed at once.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableValidation"
+      ]
+    },
+    "UpdateGlobalTableSettings": {
+      "level": "partial",
+      "gaps": "Replication is synchronous: a write reaches every replica before the call returns, so there are no conflicts and no replication lag to observe. The aws:rep attributes version 2017.11.29 adds to items aren't added. Auto scaling settings are accepted but have no effect, as capacity isn't limited.",
+      "sdkTests": [
+        "TestSDKDynamoDBGlobalTables"
+      ],
+      "errorTests": [
+        "TestLegacyGlobalTableSettings"
+      ]
+    },
     "UpdateItem": {
       "level": "partial",
       "gaps": "Reserved words in expressions aren't rejected.",
@@ -382,17 +442,19 @@
     },
     "UpdateTable": {
       "level": "partial",
-      "gaps": "Changes, including a new global index and its backfill or a new stream, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Replicas, global table settings and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Changes, including a new global index and its backfill, a new stream or a new replica and its copy of the items, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Replicas are copied to synchronously, and capacity and index changes apply to every replica. Provisioned tables can have replicas without write auto scaling. Disassociating replicas, Multi-Region strong consistency, settings replication modes and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
+        "TestSDKDynamoDBGlobalTables",
         "TestSDKDynamoDBIndexes"
       ],
       "errorTests": [
+        "TestReplicaUpdateValidation",
         "TestUpdateTableValidation"
       ]
     },
     "UpdateTableReplicaAutoScaling": {
       "level": "partial",
-      "gaps": "Tables have no replicas yet, so there's nothing to scale; settings are accepted but have no effect.",
+      "gaps": "Replicas are reported, but auto scaling isn't set up and settings have no effect, as capacity isn't limited locally.",
       "sdkTests": [
         "TestSDKDynamoDBAdministration"
       ],
@@ -402,7 +464,7 @@
     },
     "UpdateTimeToLive": {
       "level": "partial",
-      "gaps": "Takes effect at once, and TTL can be turned on again straight after it's turned off, where AWS waits up to an hour. Expired items are deleted within a minute rather than within a few days.",
+      "gaps": "Takes effect at once, and TTL can be turned on again straight after it's turned off, where AWS waits up to an hour. Expired items are deleted within a minute rather than within a few days. In a version 2019.11.21 global table, the setting applies to every replica.",
       "sdkTests": [
         "TestSDKDynamoDBTimeToLiveTagsAndLimits"
       ],

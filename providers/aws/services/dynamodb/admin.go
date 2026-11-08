@@ -16,7 +16,7 @@ import (
 
 // Resource policies, Contributor Insights settings and replica auto scaling are kept and
 // reported, but have no effect locally: policies aren't evaluated yet, there are no metrics
-// to analyze, and there are no replicas to scale.
+// to analyze, and capacity isn't limited.
 
 const (
 	maxPolicyChars       = 20480
@@ -231,11 +231,15 @@ func (s *Service) ListContributorInsights(ctx context.Context, in *gen.ListContr
 }
 
 func autoScalingOf(t table) *gen.TableAutoScalingDescription {
-	return &gen.TableAutoScalingDescription{TableName: t.name, TableStatus: statusActive}
+	out := &gen.TableAutoScalingDescription{TableName: t.name, TableStatus: statusActive}
+	for _, region := range t.global.Regions {
+		out.Replicas = append(out.Replicas, gen.ReplicaAutoScalingDescription{RegionName: region, ReplicaStatus: statusActive})
+	}
+	return out
 }
 
-// DescribeTableReplicaAutoScaling reports replica auto scaling. Without global tables there
-// are no replicas, so there's nothing to scale.
+// DescribeTableReplicaAutoScaling reports the replicas of a global table. Auto scaling isn't
+// set up, as capacity isn't limited locally.
 func (s *Service) DescribeTableReplicaAutoScaling(ctx context.Context, in *gen.DescribeTableReplicaAutoScalingInput) (*gen.DescribeTableReplicaAutoScalingOutput, error) {
 	t, err := lookup(ctx, s.db, in.TableName)
 	if err != nil {
@@ -251,8 +255,10 @@ func (s *Service) UpdateTableReplicaAutoScaling(ctx context.Context, in *gen.Upd
 	if err != nil {
 		return nil, err
 	}
-	if len(in.ReplicaUpdates) > 0 {
-		return nil, validation("One or more parameter values were invalid: The table has no replicas to update")
+	for _, u := range in.ReplicaUpdates {
+		if !slices.Contains(t.global.Regions, u.RegionName) {
+			return nil, noReplica(u.RegionName)
+		}
 	}
 	for _, u := range in.GlobalSecondaryIndexUpdates {
 		if _, ok := t.findIndex(u.IndexName); !ok {

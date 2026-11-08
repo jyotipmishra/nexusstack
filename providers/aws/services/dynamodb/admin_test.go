@@ -172,7 +172,7 @@ func TestReplicaAutoScaling(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ in, typ, want string }{
-		{`{"TableName":"orders","ReplicaUpdates":[{"RegionName":"eu-west-1"}]}`, validationError, "no replicas"},
+		{`{"TableName":"orders","ReplicaUpdates":[{"RegionName":"eu-west-1"}]}`, validationError, "no replica in region eu-west-1"},
 		{`{"TableName":"orders","GlobalSecondaryIndexUpdates":[{"IndexName":"nope"}]}`, "ResourceNotFoundException", "Index: nope not found"},
 		{`{"TableName":"missing"}`, "ResourceNotFoundException", "not found"},
 	} {

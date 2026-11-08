@@ -13,10 +13,13 @@ import (
 // checkUnsupportedUpdates rejects table changes this build doesn't have yet.
 func checkUnsupportedUpdates(in *gen.UpdateTableInput) error {
 	switch {
-	case len(in.ReplicaUpdates) > 0, in.GlobalTableSettingsReplicationMode != "", len(in.GlobalTableWitnessUpdates) > 0, in.MultiRegionConsistency != "":
-		return awserr.Unsupported("Global tables")
+	case in.GlobalTableSettingsReplicationMode != "", len(in.GlobalTableWitnessUpdates) > 0, in.MultiRegionConsistency != "":
+		return awserr.Unsupported("Multi-Region strong consistency and settings replication modes")
 	case len(in.VectorIndexUpdates) > 0:
 		return awserr.Unsupported("Vector indexes")
+	}
+	if err := checkReplicaUpdates(in.ReplicaUpdates); err != nil {
+		return err
 	}
 	creates := 0
 	for _, u := range in.GlobalSecondaryIndexUpdates {
@@ -30,9 +33,10 @@ func checkUnsupportedUpdates(in *gen.UpdateTableInput) error {
 	return nil
 }
 
-// UpdateTable changes a table's billing mode, throughput or deletion protection, or creates,
-// deletes or resizes a global secondary index. A new index is filled from the existing items
-// before the call returns, so it's active at once.
+// UpdateTable changes a table's billing mode, throughput or deletion protection, creates,
+// deletes or resizes a global secondary index, or adds, changes or deletes replicas in other
+// regions. A new index or replica is filled from the existing items before the call returns,
+// so it's active at once. Capacity and index changes apply to every replica.
 func (s *Service) UpdateTable(ctx context.Context, in *gen.UpdateTableInput) (*gen.UpdateTableOutput, error) {
 	if err := checkUnsupportedUpdates(in); err != nil {
 		return nil, err
@@ -51,7 +55,7 @@ func (s *Service) UpdateTable(ctx context.Context, in *gen.UpdateTableInput) (*g
 		if err != nil {
 			return err
 		}
-		if !changed && len(in.GlobalSecondaryIndexUpdates) == 0 {
+		if !changed && len(in.GlobalSecondaryIndexUpdates) == 0 && len(in.ReplicaUpdates) == 0 {
 			return validation("At least one of ProvisionedThroughput, BillingMode, UpdateStreamEnabled, GlobalSecondaryIndexUpdates or SSESpecification or ReplicaUpdates is required")
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE tables SET billing_mode = ?, read_units = ?, write_units = ?, deletion_protection = ?, indexes = ? WHERE id = ?`,
@@ -62,6 +66,12 @@ func (s *Service) UpdateTable(ctx context.Context, in *gen.UpdateTableInput) (*g
 			return err
 		}
 		if err := s.applyStreamUpdate(ctx, tx, &t, in.StreamSpecification); err != nil {
+			return err
+		}
+		if err := s.syncReplicas(ctx, tx, t, in, created); err != nil {
+			return err
+		}
+		if err := s.applyReplicaUpdates(ctx, tx, &t, in.ReplicaUpdates); err != nil {
 			return err
 		}
 		st, err := stats(ctx, tx, t)

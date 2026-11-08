@@ -445,8 +445,10 @@ func TestUpdateTableValidation(t *testing.T) {
 	defs := `"AttributeDefinitions":[{"AttributeName":"g","AttributeType":"S"}]`
 	for _, tc := range []struct{ in, typ, want string }{
 		{`"StreamSpecification":{"StreamEnabled":true}`, validationError, "StreamViewType must be set"},
-		{`"ReplicaUpdates":[{}]`, notImplemented, "Global tables"},
-		{`"MultiRegionConsistency":"STRONG"`, notImplemented, "Global tables"},
+		{`"ReplicaUpdates":[{}]`, validationError, "exactly one of Create, Update and Delete"},
+		{`"ReplicaUpdates":[{"Create":{"RegionName":"us-west-2"},"Delete":{"RegionName":"us-west-2"}}]`, validationError, "exactly one of Create, Update and Delete"},
+		{`"ReplicaUpdates":[{"Disassociate":{"RegionName":"us-west-2"}}]`, notImplemented, "Disassociating global table replicas"},
+		{`"MultiRegionConsistency":"STRONG"`, notImplemented, "Multi-Region strong consistency"},
 		{`"VectorIndexUpdates":[{}]`, notImplemented, "Vector indexes"},
 		{defs + `,"GlobalSecondaryIndexUpdates":[` + create("g1", "g", "S") + `,` + create("g2", "g", "S") + `]`, "LimitExceededException", "Only 1 online index"},
 		{`"TableClass":""`, validationError, "At least one of"},

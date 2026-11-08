@@ -168,8 +168,8 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"aws:k","Value":"v"}]}`, validationError, "reserved prefix aws:"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, validationError, "Invalid policy document"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSourceArn":"arn"}`, notImplemented, "Global tables"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSettingsReplicationMode":"x"}`, notImplemented, "Global tables"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSourceArn":"arn"}`, notImplemented, "Creating replicas with CreateTable"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSettingsReplicationMode":"x"}`, notImplemented, "Creating replicas with CreateTable"},
 	} {
 		_, err := e.s.CreateTable(e.ctx, decode[gen.CreateTableInput](t, tc.in))
 		wantError(t, err, tc.typ, tc.want)
@@ -261,7 +261,7 @@ func TestResponsesCarryTheirChecksum(t *testing.T) {
 
 func TestDescriptorDeclaresTheImplementedOperations(t *testing.T) {
 	d := New().Descriptor()
-	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["CreateGlobalTable"] != kernel.LevelNone {
+	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["ExportTableToPointInTime"] != kernel.LevelNone {
 		t.Fatalf("descriptor = %+v", d)
 	}
 }

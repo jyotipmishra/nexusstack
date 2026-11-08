@@ -154,6 +154,8 @@ CREATE INDEX item_history_by_time ON item_history (table_id, at);
 ALTER TABLE tables ADD COLUMN policy TEXT NOT NULL DEFAULT '';
 ALTER TABLE tables ADD COLUMN policy_revision TEXT NOT NULL DEFAULT '';
 ALTER TABLE tables ADD COLUMN insights TEXT NOT NULL DEFAULT '{}';
+`, `
+ALTER TABLE tables ADD COLUMN global TEXT NOT NULL DEFAULT '{}';
 `}
 
 //go:embed conformance.json
@@ -272,6 +274,7 @@ type table struct {
 	pitrSince          int64             // When point-in-time recovery was turned on, in milliseconds.
 	policy, revision   string            // The resource policy and its revision, or empty.
 	insights           map[string]string // Contributor Insights modes, by index name ("" for the table).
+	global             globalGroup       // The global table the table is a replica of, if any.
 }
 
 func (t table) arn() string {
@@ -289,23 +292,29 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since, policy, policy_revision, insights`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since, policy, policy_revision, insights, global`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTable(row scanner) (table, error) {
 	var t table
-	var indexes, tags, insights string
+	var indexes, tags, insights, global string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince, &t.policy, &t.revision, &insights)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince, &t.policy, &t.revision, &insights, &global)
 	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
 	_ = json.Unmarshal([]byte(tags), &t.tags)
 	_ = json.Unmarshal([]byte(insights), &t.insights)
+	_ = json.Unmarshal([]byte(global), &t.global)
 	return t, err
 }
 
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// findTable reads a table's settings.
+func findTable(ctx context.Context, q querier, account, region, name string) (table, error) {
+	return scanTable(q.QueryRowContext(ctx, `SELECT `+tableColumns+` FROM tables WHERE account = ? AND region = ? AND name = ?`, account, region, name))
 }
 
 // lookup finds a table in the caller's account and region.
@@ -314,7 +323,7 @@ func lookup(ctx context.Context, q querier, name string) (table, error) {
 		return table{}, err
 	}
 	account, region := scope(ctx)
-	t, err := scanTable(q.QueryRowContext(ctx, `SELECT `+tableColumns+` FROM tables WHERE account = ? AND region = ? AND name = ?`, account, region, name))
+	t, err := findTable(ctx, q, account, region, name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return table{}, notFound(name)
 	}
@@ -348,7 +357,7 @@ func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	case len(in.VectorIndexes) > 0:
 		return awserr.Unsupported("Vector indexes")
 	case in.GlobalTableSourceArn != "" || in.GlobalTableSettingsReplicationMode != "":
-		return awserr.Unsupported("Global tables")
+		return awserr.Unsupported("Creating replicas with CreateTable")
 	}
 	return nil
 }
@@ -484,6 +493,12 @@ func describe(t table, st tableStats) *gen.TableDescription {
 		enabled := true
 		out.StreamSpecification = &gen.StreamSpecification{StreamEnabled: &enabled, StreamViewType: t.streamView}
 	}
+	if t.global.Version == versionCurrent {
+		out.GlobalTableVersion = versionCurrent
+		for _, region := range t.peers() {
+			out.Replicas = append(out.Replicas, gen.ReplicaDescription{RegionName: region, ReplicaStatus: statusActive})
+		}
+	}
 	return out
 }
 
@@ -537,6 +552,20 @@ func (s *Service) tableNames(ctx context.Context, start string, limit int) ([]st
 	return names, nil
 }
 
+// dropTable deletes a table and its data.
+func (s *Service) dropTable(ctx context.Context, tx *sql.Tx, t table) error {
+	if t.streamID != 0 {
+		if err := disableStream(ctx, tx, &t, s.clock.Now().UnixMilli()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM item_history WHERE table_id = ?`, t.rowID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM tables WHERE id = ?`, t.rowID)
+	return err
+}
+
 // DeleteTable deletes a table and its items, unless deletion protection is on.
 func (s *Service) DeleteTable(ctx context.Context, in *gen.DeleteTableInput) (*gen.DeleteTableOutput, error) {
 	var out *gen.TableDescription
@@ -552,15 +581,10 @@ func (s *Service) DeleteTable(ctx context.Context, in *gen.DeleteTableInput) (*g
 		if err != nil {
 			return err
 		}
-		if t.streamID != 0 {
-			if err := disableStream(ctx, tx, &t, s.clock.Now().UnixMilli()); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM item_history WHERE table_id = ?`, t.rowID); err != nil {
+		if err := s.dropTable(ctx, tx, t); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM tables WHERE id = ?`, t.rowID); err != nil {
+		if err := leaveGroup(ctx, tx, t); err != nil {
 			return err
 		}
 		out = describe(t, st)

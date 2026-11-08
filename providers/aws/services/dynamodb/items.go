@@ -187,16 +187,19 @@ func (a *writeAction) conditionFailed(old attr.Item) error {
 }
 
 // write applies the change to the item the check read, records it in the table's stream,
-// and returns the item as it now is.
-func (a *writeAction) write(ctx context.Context, x execer, old attr.Item, now time.Time) (attr.Item, error) {
-	item, err := a.change(ctx, x, old)
+// copies it to the table's replicas, and returns the item as it now is.
+func (a *writeAction) write(ctx context.Context, tx *sql.Tx, old attr.Item, now time.Time) (attr.Item, error) {
+	item, err := a.change(ctx, tx, old)
 	if err != nil || a.kind == actionCheck {
 		return item, err
 	}
-	if err := recordHistory(ctx, x, a.t, a.key, item, now); err != nil {
+	if err := recordHistory(ctx, tx, a.t, a.key, item, now); err != nil {
 		return nil, err
 	}
-	return item, recordChange(ctx, x, a.t, old, item, now, false)
+	if err := recordChange(ctx, tx, a.t, old, item, now, false); err != nil {
+		return nil, err
+	}
+	return item, replicate(ctx, tx, a.t, a.key, old, item, now)
 }
 
 func (a *writeAction) change(ctx context.Context, x execer, old attr.Item) (attr.Item, error) {

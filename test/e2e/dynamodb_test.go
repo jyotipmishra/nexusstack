@@ -16,9 +16,11 @@ import (
 	"github.com/jyotipmishra/nexusstack/internal/nexustest"
 )
 
-func dynamoClient(endpoint string) *dynamodb.Client {
+func dynamoClient(endpoint string) *dynamodb.Client { return dynamoClientIn(endpoint, "us-east-1") }
+
+func dynamoClientIn(endpoint, region string) *dynamodb.Client {
 	return dynamodb.New(dynamodb.Options{
-		Region:       "us-east-1",
+		Region:       region,
 		BaseEndpoint: aws.String(endpoint),
 		Credentials:  credentials.NewStaticCredentialsProvider("test", "test", ""),
 		Retryer:      aws.NopRetryer{},
@@ -570,5 +572,74 @@ func TestSDKDynamoDBAdministration(t *testing.T) {
 	}
 	if _, err := c.UpdateTableReplicaAutoScaling(ctx, &dynamodb.UpdateTableReplicaAutoScalingInput{TableName: aws.String("orders")}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSDKDynamoDBGlobalTables(t *testing.T) {
+	nx := nexustest.Start(t)
+	east, west, ctx := dynamoClient(nx.Endpoint), dynamoClientIn(nx.Endpoint, "us-west-2"), context.Background()
+	createOrders(t, east)
+	key := map[string]ddbtypes.AttributeValue{"customer": s("c1"), "order": n("1")}
+	if _, err := east.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: map[string]ddbtypes.AttributeValue{"customer": s("c1"), "order": n("1"), "v": s("east")}}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := east.UpdateTable(ctx, &dynamodb.UpdateTableInput{TableName: aws.String("orders"), ReplicaUpdates: []ddbtypes.ReplicationGroupUpdate{
+		{Create: &ddbtypes.CreateReplicationGroupMemberAction{RegionName: aws.String("us-west-2")}},
+	}})
+	if err != nil || *out.TableDescription.GlobalTableVersion != "2019.11.21" || len(out.TableDescription.Replicas) != 1 {
+		t.Fatalf("UpdateTable = %+v, %v", out, err)
+	}
+	got, err := west.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders"), Key: key})
+	if err != nil || got.Item["v"].(*ddbtypes.AttributeValueMemberS).Value != "east" {
+		t.Fatalf("replica GetItem = %+v, %v", got, err)
+	}
+	if _, err := west.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String("orders"), Key: key}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := east.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders"), Key: key}); err != nil || got.Item != nil {
+		t.Fatalf("after a delete in us-west-2, GetItem = %+v, %v", got, err)
+	}
+
+	// A version 2017.11.29 global table, made from empty tables with streams.
+	for _, c := range []*dynamodb.Client{east, west} {
+		if _, err := c.CreateTable(ctx, &dynamodb.CreateTableInput{
+			TableName:            aws.String("events"),
+			AttributeDefinitions: []ddbtypes.AttributeDefinition{{AttributeName: aws.String("pk"), AttributeType: ddbtypes.ScalarAttributeTypeS}},
+			KeySchema:            []ddbtypes.KeySchemaElement{{AttributeName: aws.String("pk"), KeyType: ddbtypes.KeyTypeHash}},
+			BillingMode:          ddbtypes.BillingModePayPerRequest,
+			StreamSpecification:  &ddbtypes.StreamSpecification{StreamEnabled: aws.Bool(true), StreamViewType: ddbtypes.StreamViewTypeNewAndOldImages},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := []ddbtypes.Replica{{RegionName: aws.String("us-east-1")}, {RegionName: aws.String("us-west-2")}}
+	if _, err := east.CreateGlobalTable(ctx, &dynamodb.CreateGlobalTableInput{GlobalTableName: aws.String("events"), ReplicationGroup: group}); err != nil {
+		t.Fatal(err)
+	}
+	described, err := west.DescribeGlobalTable(ctx, &dynamodb.DescribeGlobalTableInput{GlobalTableName: aws.String("events")})
+	if err != nil || described.GlobalTableDescription.GlobalTableStatus != ddbtypes.GlobalTableStatusActive || len(described.GlobalTableDescription.ReplicationGroup) != 2 {
+		t.Fatalf("DescribeGlobalTable = %+v, %v", described, err)
+	}
+	list, err := east.ListGlobalTables(ctx, &dynamodb.ListGlobalTablesInput{})
+	if err != nil || len(list.GlobalTables) != 1 {
+		t.Fatalf("ListGlobalTables = %+v, %v", list, err)
+	}
+	if _, err := east.UpdateGlobalTableSettings(ctx, &dynamodb.UpdateGlobalTableSettingsInput{GlobalTableName: aws.String("events"), GlobalTableBillingMode: ddbtypes.BillingModePayPerRequest}); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := east.DescribeGlobalTableSettings(ctx, &dynamodb.DescribeGlobalTableSettingsInput{GlobalTableName: aws.String("events")})
+	if err != nil || len(settings.ReplicaSettings) != 2 {
+		t.Fatalf("DescribeGlobalTableSettings = %+v, %v", settings, err)
+	}
+	updated, err := east.UpdateGlobalTable(ctx, &dynamodb.UpdateGlobalTableInput{GlobalTableName: aws.String("events"), ReplicaUpdates: []ddbtypes.ReplicaUpdate{
+		{Delete: &ddbtypes.DeleteReplicaAction{RegionName: aws.String("us-west-2")}},
+	}})
+	if err != nil || len(updated.GlobalTableDescription.ReplicationGroup) != 1 {
+		t.Fatalf("UpdateGlobalTable = %+v, %v", updated, err)
+	}
+	_, err = east.DescribeGlobalTable(ctx, &dynamodb.DescribeGlobalTableInput{GlobalTableName: aws.String("missing")})
+	var missing *ddbtypes.GlobalTableNotFoundException
+	if !errors.As(err, &missing) {
+		t.Fatalf("DescribeGlobalTable(missing) = %v", err)
 	}
 }
