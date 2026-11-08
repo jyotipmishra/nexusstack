@@ -7,6 +7,7 @@
 #   group.sh of <package>      The group a package belongs to.
 #   group.sh packages <group>  The packages whose tests belong to a group.
 #   group.sh plan              JSON for CI: the groups with tests, mutation targets and fuzz targets.
+#                              A group with a lot of code to mutate is split into parts.
 #   group.sh test <group>      Runs a group's tests, writing coverage data to cov/<group>.
 set -eu
 module=github.com/jyotipmishra/nexusstack
@@ -63,6 +64,36 @@ groups_in() {
 	done | sort -u
 }
 
+# Mutation testing a group takes time in proportion to its code, so a group gets one part
+# per this many bytes of non-test, non-generated Go.
+mutation_bytes_per_part=65536
+
+# parts prints how many parallel parts a group's mutation testing is split into.
+parts() {
+	case $1 in
+	core) root=. ;;
+	*) root=providers/aws/services/$1 ;;
+	esac
+	bytes=$(find "$root" -name '*.go' ! -name '*_test.go' ! -path '*/api/*' ! -path './providers/aws/services/*' ! -path './test/*' ! -path './ui/*' -exec cat {} + | wc -c)
+	echo $(((bytes + mutation_bytes_per_part - 1) / mutation_bytes_per_part))
+}
+
+# mutation_jobs prints the mutation matrix: one {"group", "shard"} entry per part of each group.
+mutation_jobs() {
+	printf '['
+	sep=''
+	for group in $(groups_in 'scripts/mutation\.sh'); do
+		n=$(parts "$group")
+		i=1
+		while [ "$i" -le "$n" ]; do
+			printf '%s{"group":"%s","shard":"%s/%s"}' "$sep" "$group" "$i" "$n"
+			sep=','
+			i=$((i + 1))
+		done
+	done
+	printf ']'
+}
+
 case ${1:-} in
 of) group_of "$2" ;;
 packages) packages "$2" ;;
@@ -70,7 +101,7 @@ plan)
 	# shellcheck disable=SC2046 # The lists are words by design.
 	printf '{"tests":%s,"mutation":%s,"fuzz":%s}\n' \
 		"$(json_list core e2e $(services))" \
-		"$(json_list $(groups_in 'scripts/mutation\.sh'))" \
+		"$(mutation_jobs)" \
 		"$(json_list $(groups_in 'scripts/fuzz\.sh'))"
 	;;
 test)
