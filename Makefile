@@ -46,6 +46,7 @@ fuzz:
 	go test -run=^$$ -fuzz=FuzzServe -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/protocols/awsquery
 	go test -run=^$$ -fuzz=FuzzHostAllowed -fuzztime=$(or $(FUZZTIME),20s) ./ingress
 	go test -run=^$$ -fuzz=FuzzParse -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/services/iam/policy
+	go test -run=^$$ -fuzz=FuzzParse -fuzztime=$(or $(FUZZTIME),20s) ./providers/aws/services/dynamodb/expr
 	go test -run=^$$ -fuzz=FuzzOpenNeverEscapes -fuzztime=$(or $(FUZZTIME),20s) ./kernel/blob
 
 bench:
@@ -76,6 +77,9 @@ mutation:
 	./scripts/mutation.sh 80 ./providers/aws/services/sts 'api/'
 	./scripts/mutation.sh 80 ./providers/aws/services/iam '(api|policy)/'
 	./scripts/mutation.sh 90 ./providers/aws/services/iam/policy
+	./scripts/mutation.sh 80 ./providers/aws/services/dynamodb '(api|attr|expr)/'
+	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/attr
+	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/expr
 	./scripts/mutation.sh 80 ./admin
 	./scripts/mutation.sh 80 ./internal/tools/devtool
 

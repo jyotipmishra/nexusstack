@@ -98,6 +98,13 @@ const allKinds = `
 "a.b#Lng":{"type":"long"},
 "a.b#Bool":{"type":"boolean"},
 "a.b#Blb":{"type":"blob"},
+"a.b#Dbl":{"type":"double"},
+"a.b#Flt":{"type":"float"},
+"a.b#When":{"type":"timestamp"},
+"a.b#Times":{"type":"list","member":{"target":"a.b#When"}},
+"a.b#Value":{"type":"union","members":{"s":{"target":"a.b#Str"},"e":{"target":"a.b#En"},"n":{"target":"a.b#Int"},"l":{"target":"a.b#Values"},"m":{"target":"a.b#ValueMap"}}},
+"a.b#Values":{"type":"list","member":{"target":"a.b#Value"}},
+"a.b#ValueMap":{"type":"map","key":{"target":"a.b#Str"},"value":{"target":"a.b#Value"}},
 "a.b#LI":{"type":"list","member":{"target":"a.b#Int"}},
 "a.b#LL":{"type":"list","member":{"target":"a.b#Lng"}},
 "a.b#LB":{"type":"list","member":{"target":"a.b#Bool"}},
@@ -110,7 +117,8 @@ const allKinds = `
   "e":{"target":"a.b#En","traits":{"smithy.api#required":{}}},
   "l":{"target":"a.b#LI","traits":{"smithy.api#required":{}}},
   "i":{"target":"a.b#Int"},"lo":{"target":"a.b#Lng"},"b":{"target":"a.b#Bool"},"bl":{"target":"a.b#Blb"},
-  "ll":{"target":"a.b#LL"},"lb":{"target":"a.b#LB"},"ls":{"target":"a.b#LS"},"m":{"target":"a.b#M"},"n":{"target":"a.b#Node"}
+  "ll":{"target":"a.b#LL"},"lb":{"target":"a.b#LB"},"ls":{"target":"a.b#LS"},"m":{"target":"a.b#M"},"n":{"target":"a.b#Node"},
+  "d":{"target":"a.b#Dbl"},"f":{"target":"a.b#Flt"},"w":{"target":"a.b#When"},"ws":{"target":"a.b#Times"},"v":{"target":"a.b#Value"}
 }},
 "a.b#ClientErr":{"type":"structure","members":{"message":{"target":"a.b#Str"}},"traits":{"smithy.api#error":"client"}},
 "a.b#ServerErr":{"type":"structure","traits":{"smithy.api#error":"server"}},
@@ -123,7 +131,8 @@ func TestGenerateHandlesEveryKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	ops := string(files["ops_gen.go"])
-	typ := string(files["types_gen.go"])
+	// Collapsing whitespace undoes gofmt's column alignment, so field checks read naturally.
+	typ := strings.Join(strings.Fields(string(files["types_gen.go"])), " ")
 	tests := string(files["gen_gen_test.go"])
 	for _, want := range []string{
 		"Op(context.Context, *In) (*Unit, error)",
@@ -137,17 +146,26 @@ func TestGenerateHandlesEveryKind(t *testing.T) {
 			t.Errorf("ops_gen.go is missing %q", want)
 		}
 	}
-	for _, want := range []string{"[]int32", "[]int64", "[]bool", "[]Node", "map[string]string", "*Node", "*int32", "*int64", "*bool", "[]byte"} {
+	for _, want := range []string{
+		"[]int32", "[]int64", "[]bool", "[]Node", "map[string]string", "*Node", "*int32", "*int64", "*bool", "[]byte",
+		"*float64", "*float32", "*awsjson.Time", "[]awsjson.Time", `"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"`,
+		// A union's members are told apart by presence, so its strings are pointers and empty values survive.
+		"S *string `json:\"s,omitzero\"`", "E *string `json:\"e,omitzero\"`", "L []Value `json:\"l,omitzero\"`", "M map[string]Value `json:\"m,omitzero\"`",
+	} {
 		if !strings.Contains(typ, want) {
 			t.Errorf("types_gen.go is missing %q", want)
 		}
 	}
-	for _, want := range []string{`[]int32{int32(1)}`, `[]int64{int64(1)}`, `[]bool{true}`, `ptr(int32(1))`, `ptr(int64(1))`, `ptr(true)`, `[]byte("x")`, `map[string]string{"k": "x"}`} {
+	for _, want := range []string{
+		`[]int32{int32(1)}`, `[]int64{int64(1)}`, `[]bool{true}`, `ptr(int32(1))`, `ptr(int64(1))`, `ptr(true)`, `[]byte("x")`, `map[string]string{"k": "x"}`,
+		`ptr(float64(1.5))`, `ptr(float32(1.5))`, `ptr(awsjson.Time{Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)})`,
+		`[]awsjson.Time{awsjson.Time{Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}}`, `S: ptr("x")`, `E: ptr("x")`,
+	} {
 		if !strings.Contains(tests, want) {
 			t.Errorf("gen_gen_test.go is missing %q", want)
 		}
 	}
-	if strings.Contains(tests, "Next:") {
+	if strings.Contains(tests, "Next:") || strings.Contains(tests, "L: []Value") || strings.Contains(tests, "M: map[string]Value") {
 		t.Error("a recursive member was expanded")
 	}
 }
@@ -227,7 +245,7 @@ func TestUnsupportedShapesFailClearly(t *testing.T) {
 		model []byte
 		want  string
 	}{
-		"JSON time":    {modelWith("", `"a.b#W":{"type":"timestamp"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#W"}}}`), "timestamps are only supported for awsQuery"},
+		"query double": {queryModel("", `"a.b#D":{"type":"double"},"a.b#T":{"type":"structure","members":{"x":{"target":"a.b#D"}}}`), "doubles are only supported for JSON protocols"},
 		"no namespace": {[]byte(`{"shapes":{"a.b#Q":{"type":"service","traits":{"aws.protocols#awsQuery":{},"aws.auth#sigv4":{"name":"q"}}}}}`), "XML namespace"},
 		"no protocol":  {[]byte(`{"shapes":{"a.b#Q":{"type":"service"}}}`), "awsJson1_0 and awsQuery"},
 	} {

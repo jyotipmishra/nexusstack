@@ -1,6 +1,6 @@
 # Install and Launch NexusStack with Docker
 
-> **Mostly planned.** No image is published yet, so you'd build it from source for now (see the [README](../README.md)). Core mode, part of SQS, STS and IAM, TLS, signature checks, and the `nexus healthcheck`, `status`, `ca` and `version` commands work today. S3, Lambda, Full mode and the `nexus doctor`, `ui`, `snapshot` and `runtimes` commands described here aren't built yet. `YOUR_RELEASE_HOST` is a placeholder.
+> **Mostly planned.** No image is published yet, so you'd build it from source for now (see the [README](../README.md)). Core mode, part of SQS, DynamoDB, STS and IAM, TLS, signature checks, and the `nexus healthcheck`, `status`, `ca` and `version` commands work today. S3, Lambda, Full mode and the `nexus doctor`, `ui`, `snapshot` and `runtimes` commands described here aren't built yet. `YOUR_RELEASE_HOST` is a placeholder.
 
 ## What you need
 

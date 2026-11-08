@@ -1,0 +1,64 @@
+{
+  "operations": {
+    "CreateTable": {
+      "level": "partial",
+      "gaps": "Tables are active at once. Secondary indexes, streams, tags, resource policies, global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "sdkTests": ["TestSDKDynamoDBTables"],
+      "errorTests": ["TestCreateTableValidation"]
+    },
+    "DeleteItem": {
+      "level": "partial",
+      "gaps": "The legacy Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected.",
+      "sdkTests": ["TestSDKDynamoDBItems"],
+      "errorTests": ["TestDeleteItemValidation"]
+    },
+    "DeleteTable": {
+      "level": "partial",
+      "gaps": "Deletes at once, rather than after a short DELETING period.",
+      "sdkTests": ["TestSDKDynamoDBTables"],
+      "errorTests": ["TestDeleteTable"]
+    },
+    "DescribeTable": {
+      "level": "partial",
+      "gaps": "Item count and size are exact and current, where AWS updates them about every six hours.",
+      "sdkTests": ["TestSDKDynamoDBTables"],
+      "errorTests": ["TestCreateAndDescribeTable"]
+    },
+    "GetItem": {
+      "level": "partial",
+      "gaps": "The legacy AttributesToGet parameter is rejected. Reserved words in expressions aren't rejected.",
+      "sdkTests": ["TestSDKDynamoDBItems"],
+      "errorTests": ["TestGetItemValidation"]
+    },
+    "ListTables": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKDynamoDBTables"],
+      "errorTests": ["TestListTables"]
+    },
+    "PutItem": {
+      "level": "partial",
+      "gaps": "The legacy Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected. Reserved words in expressions aren't rejected.",
+      "sdkTests": ["TestSDKDynamoDBItems"],
+      "errorTests": ["TestPutItemValidation"]
+    },
+    "Query": {
+      "level": "partial",
+      "gaps": "No secondary indexes yet. The legacy KeyConditions, QueryFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
+      "sdkTests": ["TestSDKDynamoDBQueryAndScan"],
+      "errorTests": ["TestQueryValidation"]
+    },
+    "Scan": {
+      "level": "partial",
+      "gaps": "No secondary indexes yet. Items come back in key order rather than AWS's hash order. The legacy ScanFilter, AttributesToGet and ConditionalOperator parameters are rejected.",
+      "sdkTests": ["TestSDKDynamoDBQueryAndScan"],
+      "errorTests": ["TestScanValidation"]
+    },
+    "UpdateItem": {
+      "level": "partial",
+      "gaps": "The legacy AttributeUpdates, Expected and ConditionalOperator parameters, and ReturnValuesOnConditionCheckFailure, are rejected. Reserved words in expressions aren't rejected.",
+      "sdkTests": ["TestSDKDynamoDBItems"],
+      "errorTests": ["TestUpdateItemValidation"]
+    }
+  }
+}

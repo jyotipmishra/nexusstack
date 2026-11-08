@@ -15,7 +15,7 @@ The web dashboard described in the [dashboard spec](../docs/DASHBOARD.md): React
 
 A live build never shows example data, because invented figures beside real ones mislead. Its bundle doesn't contain the example data at all.
 
-A live build also marks the services the server doesn't run. S3, DynamoDB and Lambda say "Not built" in the sidebar, appear as "Not built yet" in the Server panel's coverage table, and their screens say "Not built yet" instead of "Not available yet". The check reads the server's status, so a service loses the label as soon as the server reports it.
+A live build also marks the services the server doesn't run. Today S3 and Lambda say "Not built" in the sidebar, appear as "Not built yet" in the Server panel's coverage table, and their screens say "Not built yet" instead of "Not available yet". The check reads the server's status, so a service loses the label as soon as the server reports it.
 
 All data access goes through one typed interface, `DashboardApi` in `src/api/types.ts`. Screens never call `fetch`. There are three implementations:
 

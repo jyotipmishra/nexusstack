@@ -53,7 +53,8 @@ type gen struct {
 	m            model
 	pkg          string
 	protocol     string // "awsjson" or "awsquery"
-	usesTime     bool
+	usesTime     bool   // The types use time.Time.
+	usesJSONTime bool   // The types use awsjson.Time.
 	usesQueryPkg bool
 	service      shape
 	id           string
@@ -182,6 +183,15 @@ func (g *gen) goType(id string, optional bool) (string, error) {
 		return ptr + "int64", nil
 	case "boolean":
 		return ptr + "bool", nil
+	case "double", "float":
+		// The query protocol has no number encoding for these yet.
+		if g.protocol == "awsquery" {
+			return "", fmt.Errorf("shape %s: %ss are only supported for JSON protocols so far", id, s.Type)
+		}
+		if s.Type == "float" {
+			return ptr + "float32", nil
+		}
+		return ptr + "float64", nil
 	case "blob":
 		if g.protocol == "awsquery" {
 			g.usesQueryPkg = true
@@ -189,9 +199,10 @@ func (g *gen) goType(id string, optional bool) (string, error) {
 		}
 		return "[]byte", nil
 	case "timestamp":
-		// JSON protocols send epoch seconds, which needs its own encoding before it's allowed.
+		// JSON protocols send epoch seconds, so they need their own type.
 		if g.protocol != "awsquery" {
-			return "", fmt.Errorf("shape %s: timestamps are only supported for awsQuery so far", id)
+			g.usesJSONTime = true
+			return ptr + "awsjson.Time", nil
 		}
 		g.usesTime = true
 		return ptr + "time.Time", nil
@@ -253,6 +264,13 @@ func (g *gen) tags(name string, m member) string {
 	return tags + " query:" + strconv.Quote(queryTag) + " xml:" + strconv.Quote(xmlTag+",omitempty")
 }
 
+// jsonUnion reports whether a shape is a union sent over a JSON protocol. Its members are
+// told apart by presence, not value: {"S": ""} and {"L": []} are valid and must survive a
+// round trip. So its strings are pointers, and absent means nil rather than empty.
+func (g *gen) jsonUnion(id string) bool {
+	return g.protocol != "awsquery" && g.m.Shapes[id].Type == "union"
+}
+
 func (g *gen) types() (string, error) {
 	var b strings.Builder
 	b.WriteString("// Unit is an empty input or output.\ntype Unit struct{}\n\n")
@@ -264,13 +282,23 @@ func (g *gen) types() (string, error) {
 			if err != nil {
 				return "", err
 			}
-			fmt.Fprintf(&b, "%s %s `%s`\n", export(name), typ, g.tags(name, m))
+			tags := g.tags(name, m)
+			if g.jsonUnion(id) {
+				if typ == "string" {
+					typ = "*string"
+				}
+				tags = "json:" + strconv.Quote(name+",omitzero")
+			}
+			fmt.Fprintf(&b, "%s %s `%s`\n", export(name), typ, tags)
 		}
 		b.WriteString("}\n\n")
 	}
 	var imports []string
 	if g.usesTime {
 		imports = append(imports, "\"time\"")
+	}
+	if g.usesJSONTime {
+		imports = append(imports, "\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson\"")
 	}
 	if g.usesQueryPkg {
 		imports = append(imports, "\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery\"")
@@ -412,16 +440,26 @@ func (g *gen) sample(id string, optional bool, stack []string) string {
 			return "ptr(true)"
 		}
 		return "true"
+	case "double", "float":
+		typ, _ := g.goType(id, false)
+		if optional {
+			return "ptr(" + typ + "(1.5))"
+		}
+		return typ + "(1.5)"
 	case "blob":
 		if g.protocol == "awsquery" {
 			return `awsquery.Blob("x")`
 		}
 		return `[]byte("x")`
 	case "timestamp":
-		if optional {
-			return "ptr(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))"
+		at := "time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)"
+		if g.protocol != "awsquery" {
+			at = "awsjson.Time{Time: " + at + "}"
 		}
-		return "time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)"
+		if optional {
+			return "ptr(" + at + ")"
+		}
+		return at
 	case "list":
 		typ, _ := g.goType(s.Member.Target, false)
 		return "[]" + typ + "{" + g.sample(s.Member.Target, false, stack) + "}"
@@ -438,13 +476,31 @@ func (g *gen) sample(id string, optional bool, stack []string) string {
 	stack = append(stack, id)
 	for _, name := range sortedKeys(s.Members) {
 		m := s.Members[name]
-		if slices.Contains(stack, m.Target) {
+		if slices.Contains(stack, g.held(m.Target)) {
 			continue
 		}
-		fmt.Fprintf(&b, "%s: %s, ", export(name), g.sample(m.Target, true, stack))
+		value := g.sample(m.Target, true, stack)
+		if t := g.m.Shapes[m.Target].Type; g.jsonUnion(id) && (t == "string" || t == "enum") {
+			value = "ptr(" + value + ")"
+		}
+		fmt.Fprintf(&b, "%s: %s, ", export(name), value)
 	}
 	b.WriteString("}")
 	return b.String()
+}
+
+// held follows lists and maps to the shape they hold, so recursion through them is caught.
+func (g *gen) held(id string) string {
+	for {
+		switch s := g.m.Shapes[id]; s.Type {
+		case "list":
+			id = s.Member.Target
+		case "map":
+			id = s.Value.Target
+		default:
+			return id
+		}
+	}
 }
 
 func (g *gen) tests() (string, error) {
@@ -455,8 +511,11 @@ func (g *gen) tests() (string, error) {
 		extra += "\"encoding/xml\"\n"
 		protocolImport = "\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery\"\n"
 	}
-	if g.usesTime {
+	if g.usesTime || g.usesJSONTime {
 		extra += "\"time\"\n"
+	}
+	if g.usesJSONTime {
+		protocolImport = "\"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson\"\n"
 	}
 	fmt.Fprintf(&b, "import (\n\"context\"\n\"encoding/json\"\n%s\"errors\"\n\"net/http\"\n\"reflect\"\n\"testing\"\n\n\"github.com/jyotipmishra/nexusstack/providers/aws/awserr\"\n%s)\n\n", extra, protocolImport)
 	b.WriteString("func ptr[T any](v T) *T { return &v }\n\n")

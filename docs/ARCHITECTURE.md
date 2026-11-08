@@ -21,10 +21,11 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | Provider and service contracts, clock, per-service SQLite store, migrations | Built |
 | Ingress with Host and Origin checks, body limit and panic containment | Built |
 | Admin API | Health and readiness need no token. `/api/v1/status` requires a token kept in a private file, compared in constant time. Runs on plain HTTP, so it must stay on loopback |
-| Code generator for the AWS JSON protocol | Built, covering all 23 SQS operations |
+| Code generator for the AWS JSON protocol | Built, covering SQS and DynamoDB, including JSON timestamps, doubles and unions |
 | SQS | 8 operations at `partial`, and 15 returning "not implemented". Standard queues only, without message attributes. Long polling and message expiry work |
 | STS | `GetCallerIdentity`, `AssumeRole` and `GetSessionToken`, at `partial`. Issued credentials work across services, act in the role's account, need their session token and expire on time. Roles aren't checked until emulated IAM exists |
 | IAM | 27 of 180 operations at `partial`: roles, managed and inline policies, users and access keys. Policy documents are validated as AWS validates them. Policies aren't evaluated yet, IAM access keys don't authenticate requests yet, and STS doesn't check that a role exists yet. Those come in the next IAM step |
+| DynamoDB | 10 of 62 operations at `partial`: tables, items, Query and Scan. Supports the full expression language (condition, filter, key condition, projection and update), exact 38-digit numbers, conditional writes, pagination, parallel scans and consumed capacity. No secondary indexes, batch operations, transactions, streams, TTL or tags yet, and the legacy parameters that predate expressions are rejected |
 | AWS Query protocol | Built: form-encoded requests and XML responses, as STS and IAM use, including maps, binary data and unions |
 | AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. Presigned URLs and streaming signatures aren't supported yet |
 | Local CA and TLS | Built. `NEXUS_TLS=on` serves cloud APIs over HTTPS and HTTP/2, using a per-install CA limited to local names. It's off by default |

@@ -13,6 +13,8 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsquery"
+	"github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb"
+	gendynamodb "github.com/jyotipmishra/nexusstack/providers/aws/services/dynamodb/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/iam"
 	geniam "github.com/jyotipmishra/nexusstack/providers/aws/services/iam/api"
 	"github.com/jyotipmishra/nexusstack/providers/aws/services/sqs"
@@ -96,6 +98,7 @@ func New(o Options) *Provider {
 	tokens := sts.New()
 	return &Provider{opts: o, sts: tokens, services: []registered{
 		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
+		{service: dynamodb.New(), signing: gendynamodb.SigningName, target: gendynamodb.TargetPrefix, writeError: awsjson.WriteError},
 		{service: tokens, signing: gensts.SigningName, writeError: func(w http.ResponseWriter, err error) {
 			awsquery.WriteError(w, err, gensts.XMLNamespace)
 		}},

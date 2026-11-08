@@ -2,7 +2,7 @@
 
 NexusStack runs cloud APIs on your machine, so you can build and test without a cloud account. It starts with AWS and is designed to support GCP and Azure later.
 
-**Status:** early development. Today it has part of SQS, STS and IAM, with the foundations for more services. See [what's built so far](docs/ARCHITECTURE.md#build-status).
+**Status:** early development. Today it has part of SQS, DynamoDB, STS and IAM, with the foundations for more services. See [what's built so far](docs/ARCHITECTURE.md#build-status).
 
 ## Try it
 

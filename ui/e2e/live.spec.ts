@@ -42,8 +42,8 @@ for (const colorScheme of ["light", "dark"] as const) {
           await page.goto(`/${hrefFor(route.id)}`);
           await expect(page.getByRole("heading", { level: 1, name: route.label })).toBeVisible();
           await settled(page);
-          // The instance runs SQS, STS and IAM, so the S3, DynamoDB and Lambda screens say they aren't built.
-          const notBuilt = route.service !== undefined && route.service !== "sqs";
+          // The instance runs SQS, DynamoDB, STS and IAM, so the S3 and Lambda screens say they aren't built.
+          const notBuilt = route.service !== undefined && !["sqs", "dynamodb"].includes(route.service);
           await expect(page.getByText(notBuilt ? "Not built yet." : "Not available yet.", { exact: true }).first()).toBeVisible();
           await expect(page.getByText("Region and account not available yet")).toBeVisible();
           if (route.id === "overview") await expect(page.getByRole("region", { name: "Server" }).getByText("Responding")).toBeVisible();

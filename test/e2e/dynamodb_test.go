@@ -1,0 +1,268 @@
+package e2e
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/smithy-go"
+
+	"github.com/jyotipmishra/nexusstack/internal/nexustest"
+)
+
+func dynamoClient(endpoint string) *dynamodb.Client {
+	return dynamodb.New(dynamodb.Options{
+		Region:       "us-east-1",
+		BaseEndpoint: aws.String(endpoint),
+		Credentials:  credentials.NewStaticCredentialsProvider("test", "test", ""),
+		Retryer:      aws.NopRetryer{},
+	})
+}
+
+func s(v string) *ddbtypes.AttributeValueMemberS { return &ddbtypes.AttributeValueMemberS{Value: v} }
+func n(v string) *ddbtypes.AttributeValueMemberN { return &ddbtypes.AttributeValueMemberN{Value: v} }
+
+// createOrders makes a table keyed by customer and order number.
+func createOrders(t *testing.T, c *dynamodb.Client) {
+	t.Helper()
+	_, err := c.CreateTable(context.Background(), &dynamodb.CreateTableInput{
+		TableName: aws.String("orders"),
+		AttributeDefinitions: []ddbtypes.AttributeDefinition{
+			{AttributeName: aws.String("customer"), AttributeType: ddbtypes.ScalarAttributeTypeS},
+			{AttributeName: aws.String("order"), AttributeType: ddbtypes.ScalarAttributeTypeN},
+		},
+		KeySchema: []ddbtypes.KeySchemaElement{
+			{AttributeName: aws.String("customer"), KeyType: ddbtypes.KeyTypeHash},
+			{AttributeName: aws.String("order"), KeyType: ddbtypes.KeyTypeRange},
+		},
+		BillingMode: ddbtypes.BillingModePayPerRequest,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSDKDynamoDBTables(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+
+	// The SDK's waiter polls DescribeTable until the table is active.
+	if err := dynamodb.NewTableExistsWaiter(c).Wait(ctx, &dynamodb.DescribeTableInput{TableName: aws.String("orders")}, 5e9); err != nil {
+		t.Fatal(err)
+	}
+	desc, err := c.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: aws.String("orders")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl := desc.Table
+	if tbl.TableStatus != ddbtypes.TableStatusActive || *tbl.TableArn != "arn:aws:dynamodb:us-east-1:000000000000:table/orders" ||
+		tbl.BillingModeSummary.BillingMode != ddbtypes.BillingModePayPerRequest || tbl.CreationDateTime.IsZero() || len(tbl.KeySchema) != 2 {
+		t.Fatalf("table = %+v", tbl)
+	}
+
+	list, err := c.ListTables(ctx, &dynamodb.ListTablesInput{})
+	if err != nil || len(list.TableNames) != 1 || list.TableNames[0] != "orders" {
+		t.Fatalf("ListTables = %+v, %v", list, err)
+	}
+
+	_, err = c.CreateTable(ctx, &dynamodb.CreateTableInput{
+		TableName:            aws.String("orders"),
+		AttributeDefinitions: []ddbtypes.AttributeDefinition{{AttributeName: aws.String("id"), AttributeType: ddbtypes.ScalarAttributeTypeS}},
+		KeySchema:            []ddbtypes.KeySchemaElement{{AttributeName: aws.String("id"), KeyType: ddbtypes.KeyTypeHash}},
+		BillingMode:          ddbtypes.BillingModePayPerRequest,
+	})
+	var inUse *ddbtypes.ResourceInUseException
+	if !errors.As(err, &inUse) {
+		t.Fatalf("second CreateTable: %v", err)
+	}
+
+	if _, err := c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String("orders")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: aws.String("orders")})
+	var missing *ddbtypes.ResourceNotFoundException
+	if !errors.As(err, &missing) {
+		t.Fatalf("DescribeTable after delete: %v", err)
+	}
+}
+
+func TestSDKDynamoDBItems(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	key := map[string]ddbtypes.AttributeValue{"customer": s("c1"), "order": n("1")}
+
+	// Every kind of value survives a round trip, including the empty string, list and map.
+	item := map[string]ddbtypes.AttributeValue{
+		"customer": s("c1"), "order": n("1"),
+		"total":  n("19.50"),
+		"note":   s(""),
+		"lines":  &ddbtypes.AttributeValueMemberL{Value: []ddbtypes.AttributeValue{}},
+		"meta":   &ddbtypes.AttributeValueMemberM{Value: map[string]ddbtypes.AttributeValue{}},
+		"tags":   &ddbtypes.AttributeValueMemberSS{Value: []string{"new"}},
+		"paid":   &ddbtypes.AttributeValueMemberBOOL{Value: false},
+		"coupon": &ddbtypes.AttributeValueMemberNULL{Value: true},
+		"raw":    &ddbtypes.AttributeValueMemberB{Value: []byte{0, 1, 2}},
+	}
+	if _, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: item}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders"), Key: key, ConsistentRead: aws.Bool(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := got.Item["total"].(*ddbtypes.AttributeValueMemberN).Value; v != "19.5" {
+		t.Errorf("total = %s, want the canonical 19.5", v)
+	}
+	if v := got.Item["note"].(*ddbtypes.AttributeValueMemberS).Value; v != "" {
+		t.Errorf("note = %q", v)
+	}
+	if v := got.Item["lines"].(*ddbtypes.AttributeValueMemberL).Value; len(v) != 0 {
+		t.Errorf("lines = %v", v)
+	}
+	if _, ok := got.Item["meta"].(*ddbtypes.AttributeValueMemberM); !ok {
+		t.Errorf("meta = %#v", got.Item["meta"])
+	}
+	if v := got.Item["raw"].(*ddbtypes.AttributeValueMemberB).Value; string(v) != "\x00\x01\x02" {
+		t.Errorf("raw = %v", v)
+	}
+
+	// A conditional write that fails comes back as the SDK's typed error.
+	_, err = c.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName: aws.String("orders"), Item: item, ConditionExpression: aws.String("attribute_not_exists(customer)"),
+	})
+	var failed *ddbtypes.ConditionalCheckFailedException
+	if !errors.As(err, &failed) {
+		t.Fatalf("conditional put: %v", err)
+	}
+
+	up, err := c.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                 aws.String("orders"),
+		Key:                       key,
+		UpdateExpression:          aws.String("SET total = total + :inc, #s = :paid ADD tags :t REMOVE coupon"),
+		ConditionExpression:       aws.String("paid = :no"),
+		ExpressionAttributeNames:  map[string]string{"#s": "status"},
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":inc": n("0.5"), ":paid": s("paid"), ":no": &ddbtypes.AttributeValueMemberBOOL{Value: false}, ":t": &ddbtypes.AttributeValueMemberSS{Value: []string{"vip"}}},
+		ReturnValues:              ddbtypes.ReturnValueUpdatedNew,
+		ReturnConsumedCapacity:    ddbtypes.ReturnConsumedCapacityTotal,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := up.Attributes["total"].(*ddbtypes.AttributeValueMemberN).Value; v != "20" {
+		t.Errorf("total after update = %s", v)
+	}
+	if len(up.Attributes["tags"].(*ddbtypes.AttributeValueMemberSS).Value) != 2 || up.Attributes["coupon"] != nil {
+		t.Errorf("updated attributes = %#v", up.Attributes)
+	}
+	if up.ConsumedCapacity == nil || *up.ConsumedCapacity.CapacityUnits != 1 {
+		t.Errorf("consumed = %+v", up.ConsumedCapacity)
+	}
+
+	del, err := c.DeleteItem(ctx, &dynamodb.DeleteItemInput{TableName: aws.String("orders"), Key: key, ReturnValues: ddbtypes.ReturnValueAllOld})
+	if err != nil || del.Attributes["status"].(*ddbtypes.AttributeValueMemberS).Value != "paid" {
+		t.Fatalf("DeleteItem = %+v, %v", del, err)
+	}
+	if got, err := c.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders"), Key: key}); err != nil || got.Item != nil {
+		t.Fatalf("after delete: %+v, %v", got, err)
+	}
+}
+
+func TestSDKDynamoDBQueryAndScan(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	for _, customer := range []string{"c1", "c2"} {
+		for i := 1; i <= 12; i++ {
+			_, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("orders"), Item: map[string]ddbtypes.AttributeValue{
+				"customer": s(customer), "order": n(fmt.Sprint(i)), "big": &ddbtypes.AttributeValueMemberBOOL{Value: i%2 == 0},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// The SDK paginator follows LastEvaluatedKey; numbers sort as numbers, so 10 comes after 9.
+	var orders []string
+	pages := dynamodb.NewQueryPaginator(c, &dynamodb.QueryInput{
+		TableName:                 aws.String("orders"),
+		KeyConditionExpression:    aws.String("customer = :c AND #o BETWEEN :lo AND :hi"),
+		ExpressionAttributeNames:  map[string]string{"#o": "order"},
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":c": s("c1"), ":lo": n("2"), ":hi": n("11"), ":t": &ddbtypes.AttributeValueMemberBOOL{Value: true}},
+		FilterExpression:          aws.String("big = :t"),
+		ScanIndexForward:          aws.Bool(false),
+		Limit:                     aws.Int32(3),
+	})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			orders = append(orders, item["order"].(*ddbtypes.AttributeValueMemberN).Value)
+		}
+	}
+	if fmt.Sprint(orders) != "[10 8 6 4 2]" {
+		t.Errorf("query = %v", orders)
+	}
+	one, err := c.Query(ctx, &dynamodb.QueryInput{
+		TableName:                 aws.String("orders"),
+		KeyConditionExpression:    aws.String("customer = :c AND #o = :o"),
+		ExpressionAttributeNames:  map[string]string{"#o": "order"},
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":c": s("c2"), ":o": n("12")},
+	})
+	if err != nil || one.Count != 1 || one.Items[0]["customer"].(*ddbtypes.AttributeValueMemberS).Value != "c2" {
+		t.Fatalf("Query = %+v, %v", one, err)
+	}
+
+	count, err := c.Scan(ctx, &dynamodb.ScanInput{TableName: aws.String("orders"), Select: ddbtypes.SelectCount})
+	if err != nil || count.Count != 24 || count.ScannedCount != 24 || count.Items != nil {
+		t.Fatalf("Scan count = %+v, %v", count, err)
+	}
+	total := int32(0)
+	for segment := range int32(4) {
+		out, err := c.Scan(ctx, &dynamodb.ScanInput{TableName: aws.String("orders"), Segment: aws.Int32(segment), TotalSegments: aws.Int32(4), ProjectionExpression: aws.String("customer")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range out.Items {
+			if len(item) != 1 {
+				t.Fatalf("projected item = %v", item)
+			}
+		}
+		total += out.Count
+	}
+	if total != 24 {
+		t.Errorf("parallel scan found %d items", total)
+	}
+}
+
+func TestSDKDynamoDBValidationErrors(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	_, err := c.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("orders"), Key: map[string]ddbtypes.AttributeValue{"customer": s("c1")}})
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "ValidationException" || api.ErrorMessage() != "The provided key element does not match the schema" {
+		t.Fatalf("err = %v", err)
+	}
+	_, err = c.Query(ctx, &dynamodb.QueryInput{
+		TableName: aws.String("orders"), KeyConditionExpression: aws.String("customer = :c"),
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":c": s("c1"), ":unused": s("x")},
+	})
+	if !errors.As(err, &api) || api.ErrorCode() != "ValidationException" {
+		t.Fatalf("unused placeholder: %v", err)
+	}
+	_, err = c.GetItem(ctx, &dynamodb.GetItemInput{TableName: aws.String("missing"), Key: map[string]ddbtypes.AttributeValue{"id": s("1")}})
+	var missing *ddbtypes.ResourceNotFoundException
+	if !errors.As(err, &missing) {
+		t.Fatalf("missing table: %v", err)
+	}
+}

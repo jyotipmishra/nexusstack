@@ -50,7 +50,9 @@ func TestMatch(t *testing.T) {
 	}{
 		{"credential scope", goodHeader, "", true},
 		{"target header", "", "AmazonSQS.SendMessage", true},
-		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "", false},
+		{"DynamoDB by scope", "AWS4-HMAC-SHA256 Credential=a/b/c/dynamodb/aws4_request", "", true},
+		{"DynamoDB by target", "", "DynamoDB_20120810.GetItem", true},
+		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/s3/aws4_request", "", false},
 		{"not aws", "Bearer x", "", false},
 		{"nothing", "", "", false},
 	} {
@@ -90,7 +92,7 @@ func TestAuthenticate(t *testing.T) {
 
 func TestProviderBasics(t *testing.T) {
 	p := New(Options{})
-	if p.Name() != "aws" || len(p.Services()) != 3 {
+	if p.Name() != "aws" || len(p.Services()) != 4 {
 		t.Fatalf("%s %d", p.Name(), len(p.Services()))
 	}
 	w := httptest.NewRecorder()
