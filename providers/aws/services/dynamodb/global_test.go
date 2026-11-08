@@ -541,8 +541,8 @@ func TestGlobalTableDatabaseFailuresAreReported(t *testing.T) {
 }
 
 func TestReplicaShapeIgnoresIndexOrderAndCapacity(t *testing.T) {
-	a := table{indexes: []index{{Name: "b", Global: true, ReadUnits: 1}, {Name: "a"}}}
-	b := table{indexes: []index{{Name: "a", WriteUnits: 3}, {Name: "b", Global: true}}}
+	a := table{indexes: []index{{Name: "b", Global: true, ReadUnits: 1}, {Name: "a"}}, vectors: []vectorIndex{{Name: "v2"}, {Name: "v1"}}}
+	b := table{indexes: []index{{Name: "a", WriteUnits: 3}, {Name: "b", Global: true}}, vectors: []vectorIndex{{Name: "v1"}, {Name: "v2"}}}
 	if shape(a) != shape(b) {
 		t.Fatalf("shape(a) = %s, shape(b) = %s", shape(a), shape(b))
 	}

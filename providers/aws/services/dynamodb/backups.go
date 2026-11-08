@@ -54,27 +54,28 @@ func (s *Service) pruneHistory(ctx context.Context, now time.Time) error {
 
 // tableSettings is what a backup keeps of its table, so a restore can recreate it.
 type tableSettings struct {
-	Name       string  `json:"name"`
-	ID         string  `json:"id"`
-	ARN        string  `json:"arn"`
-	Created    int64   `json:"created"`
-	HashName   string  `json:"hashName"`
-	HashType   string  `json:"hashType"`
-	RangeName  string  `json:"rangeName,omitempty"`
-	RangeType  string  `json:"rangeType,omitempty"`
-	Billing    string  `json:"billing"`
-	ReadUnits  int64   `json:"readUnits"`
-	WriteUnits int64   `json:"writeUnits"`
-	Indexes    []index `json:"indexes,omitempty"`
-	TTL        string  `json:"ttl,omitempty"`
-	StreamView string  `json:"streamView,omitempty"`
+	Name       string        `json:"name"`
+	ID         string        `json:"id"`
+	ARN        string        `json:"arn"`
+	Created    int64         `json:"created"`
+	HashName   string        `json:"hashName"`
+	HashType   string        `json:"hashType"`
+	RangeName  string        `json:"rangeName,omitempty"`
+	RangeType  string        `json:"rangeType,omitempty"`
+	Billing    string        `json:"billing"`
+	ReadUnits  int64         `json:"readUnits"`
+	WriteUnits int64         `json:"writeUnits"`
+	Indexes    []index       `json:"indexes,omitempty"`
+	TTL        string        `json:"ttl,omitempty"`
+	StreamView string        `json:"streamView,omitempty"`
+	Vectors    []vectorIndex `json:"vectors,omitempty"`
 }
 
 func settingsOf(t table) tableSettings {
 	return tableSettings{
 		Name: t.name, ID: t.id, ARN: t.arn(), Created: t.created, HashName: t.hash.name, HashType: t.hash.kind,
 		RangeName: t.rng.name, RangeType: t.rng.kind, Billing: t.billing, ReadUnits: t.readUnits, WriteUnits: t.writeUnits,
-		Indexes: t.indexes, TTL: t.ttl, StreamView: t.streamView,
+		Indexes: t.indexes, TTL: t.ttl, StreamView: t.streamView, Vectors: t.vectors,
 	}
 }
 
@@ -144,6 +145,7 @@ func (b backup) description(status string) *gen.BackupDescription {
 			})
 		}
 	}
+	features.VectorIndexes = vectorInfo(st.Vectors)
 	if st.TTL != "" {
 		features.TimeToLiveDescription = &gen.TimeToLiveDescription{AttributeName: st.TTL, TimeToLiveStatus: "ENABLED"}
 	}
@@ -157,7 +159,7 @@ func (b backup) description(status string) *gen.BackupDescription {
 // tableFromSettings rebuilds the parts of a table a backup describes.
 func tableFromSettings(st tableSettings) table {
 	return table{name: st.Name, hash: key{st.HashName, st.HashType}, rng: key{st.RangeName, st.RangeType},
-		billing: st.Billing, readUnits: st.ReadUnits, writeUnits: st.WriteUnits, indexes: st.Indexes}
+		billing: st.Billing, readUnits: st.ReadUnits, writeUnits: st.WriteUnits, indexes: st.Indexes, vectors: st.Vectors}
 }
 
 // CreateBackup copies a table's settings and items. It's available at once.
@@ -289,6 +291,7 @@ type restoreOverrides struct {
 	throughput *gen.ProvisionedThroughput
 	globals    []gen.GlobalSecondaryIndex
 	locals     []gen.LocalSecondaryIndex
+	vectors    []gen.VectorIndex
 }
 
 // restore creates a table from saved settings and items. As on AWS, it doesn't carry over
@@ -333,6 +336,15 @@ func (s *Service) restore(ctx context.Context, target string, st tableSettings, 
 		}
 		t.indexes = append(kept, built...)
 	}
+	if o.vectors != nil {
+		var err error
+		if t.vectors, err = buildVectorIndexes(o.vectors); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkVectorIndexes(t); err != nil {
+		return nil, err
+	}
 	var out *gen.TableDescription
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		raw, err := items(tx)
@@ -375,7 +387,7 @@ func (s *Service) RestoreTableFromBackup(ctx context.Context, in *gen.RestoreTab
 	if err != nil {
 		return nil, err
 	}
-	o := restoreOverrides{billing: in.BillingModeOverride, throughput: in.ProvisionedThroughputOverride, globals: in.GlobalSecondaryIndexOverride, locals: in.LocalSecondaryIndexOverride}
+	o := restoreOverrides{billing: in.BillingModeOverride, throughput: in.ProvisionedThroughputOverride, globals: in.GlobalSecondaryIndexOverride, locals: in.LocalSecondaryIndexOverride, vectors: in.VectorIndexOverride}
 	summary := &gen.RestoreSummary{SourceBackupArn: b.arn, SourceTableArn: b.settings.ARN, RestoreDateTime: ms(s.clock.Now().UnixMilli()), RestoreInProgress: new(bool)}
 	d, err := s.restore(ctx, in.TargetTableName, b.settings, o, func(tx *sql.Tx) ([]string, error) {
 		return textColumn(ctx, tx, `SELECT item FROM backup_items WHERE backup_id = ?`, b.id)
@@ -512,7 +524,7 @@ func (s *Service) RestoreTableToPointInTime(ctx context.Context, in *gen.Restore
 				at.UTC().Format(time.RFC3339), window.EarliestRestorableDateTime.UTC().Format(time.RFC3339), window.LatestRestorableDateTime.UTC().Format(time.RFC3339)))
 		}
 	}
-	o := restoreOverrides{billing: in.BillingModeOverride, throughput: in.ProvisionedThroughputOverride, globals: in.GlobalSecondaryIndexOverride, locals: in.LocalSecondaryIndexOverride}
+	o := restoreOverrides{billing: in.BillingModeOverride, throughput: in.ProvisionedThroughputOverride, globals: in.GlobalSecondaryIndexOverride, locals: in.LocalSecondaryIndexOverride, vectors: in.VectorIndexOverride}
 	summary := &gen.RestoreSummary{SourceTableArn: source.arn(), RestoreDateTime: ms(at.UnixMilli()), RestoreInProgress: new(bool)}
 	d, err := s.restore(ctx, in.TargetTableName, settingsOf(source), o, func(tx *sql.Tx) ([]string, error) {
 		// Each item's latest version at the restore time, unless that version is its deletion.

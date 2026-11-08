@@ -156,6 +156,8 @@ ALTER TABLE tables ADD COLUMN policy_revision TEXT NOT NULL DEFAULT '';
 ALTER TABLE tables ADD COLUMN insights TEXT NOT NULL DEFAULT '{}';
 `, `
 ALTER TABLE tables ADD COLUMN global TEXT NOT NULL DEFAULT '{}';
+`, `
+ALTER TABLE tables ADD COLUMN vectors TEXT NOT NULL DEFAULT '[]';
 `}
 
 //go:embed conformance.json
@@ -275,6 +277,7 @@ type table struct {
 	policy, revision   string            // The resource policy and its revision, or empty.
 	insights           map[string]string // Contributor Insights modes, by index name ("" for the table).
 	global             globalGroup       // The global table the table is a replica of, if any.
+	vectors            []vectorIndex
 }
 
 func (t table) arn() string {
@@ -292,19 +295,20 @@ func notFound(name string) error {
 	return gen.NewResourceNotFoundExceptionError("Requested resource not found: Table: " + name + " not found")
 }
 
-const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since, policy, policy_revision, insights, global`
+const tableColumns = `id, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, account, region, indexes, ttl_attribute, tags, stream_id, stream_view, pitr_days, pitr_since, policy, policy_revision, insights, global, vectors`
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanTable(row scanner) (table, error) {
 	var t table
-	var indexes, tags, insights, global string
+	var indexes, tags, insights, global, vectors string
 	err := row.Scan(&t.rowID, &t.name, &t.id, &t.hash.name, &t.hash.kind, &t.rng.name, &t.rng.kind,
-		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince, &t.policy, &t.revision, &insights, &global)
+		&t.billing, &t.readUnits, &t.writeUnits, &t.deletionProtection, &t.created, &t.account, &t.region, &indexes, &t.ttl, &tags, &t.streamID, &t.streamView, &t.pitrDays, &t.pitrSince, &t.policy, &t.revision, &insights, &global, &vectors)
 	_ = json.Unmarshal([]byte(indexes), &t.indexes) // This package wrote both.
 	_ = json.Unmarshal([]byte(tags), &t.tags)
 	_ = json.Unmarshal([]byte(insights), &t.insights)
 	_ = json.Unmarshal([]byte(global), &t.global)
+	_ = json.Unmarshal([]byte(vectors), &t.vectors)
 	return t, err
 }
 
@@ -354,8 +358,6 @@ func checkBilling(mode string, pt *gen.ProvisionedThroughput) (string, int64, in
 // accepting them silently would change how the application behaves.
 func checkUnsupportedTableOptions(in *gen.CreateTableInput) error {
 	switch {
-	case len(in.VectorIndexes) > 0:
-		return awserr.Unsupported("Vector indexes")
 	case in.GlobalTableSourceArn != "" || in.GlobalTableSettingsReplicationMode != "":
 		return awserr.Unsupported("Creating replicas with CreateTable")
 	}
@@ -392,6 +394,12 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 		return nil, err
 	}
 	if err := checkDefinitionsUsed(types, t); err != nil {
+		return nil, err
+	}
+	if t.vectors, err = buildVectorIndexes(in.VectorIndexes); err != nil {
+		return nil, err
+	}
+	if err := checkVectorIndexes(t); err != nil {
 		return nil, err
 	}
 	if in.ResourcePolicy != "" {
@@ -433,10 +441,10 @@ func (s *Service) CreateTable(ctx context.Context, in *gen.CreateTableInput) (*g
 // nothing, if the caller already has a table with that name.
 func insertTable(ctx context.Context, tx *sql.Tx, t *table) (bool, error) {
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING RETURNING id`,
+		INSERT INTO tables (account, region, name, table_id, hash_key, hash_type, range_key, range_type, billing_mode, read_units, write_units, deletion_protection, created_at, indexes, tags, vectors)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (account, region, name) DO NOTHING RETURNING id`,
 		t.account, t.region, t.name, t.id, t.hash.name, t.hash.kind, t.rng.name, t.rng.kind, t.billing, t.readUnits, t.writeUnits,
-		t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags)).Scan(&t.rowID)
+		t.deletionProtection, t.created, mustJSON(t.indexes), tagsJSON(t.tags), vectorsJSON(t.vectors)).Scan(&t.rowID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -486,6 +494,7 @@ func describe(t table, st tableStats) *gen.TableDescription {
 		out.BillingModeSummary = &gen.BillingModeSummary{BillingMode: payPerRequest, LastUpdateToPayPerRequestDateTime: &created}
 	}
 	describeIndexes(out, t, st)
+	describeVectors(out, t)
 	if st.streamLabel != "" {
 		out.LatestStreamLabel, out.LatestStreamArn = st.streamLabel, t.streamARN(st.streamLabel)
 	}

@@ -128,6 +128,21 @@ func checkDefinitionsUsed(types map[string]string, t table) error {
 	return nil
 }
 
+// checkProjection validates an index's projection.
+func checkProjection(name string, p *gen.Projection) error {
+	switch {
+	case p == nil:
+		return validation("One or more parameter values were invalid: Projection must be specified for index: %s", name)
+	case p.ProjectionType != projectAll && p.ProjectionType != projectKeys && p.ProjectionType != projectInclude:
+		return validation("1 validation error detected: Value '%s' at 'projection.projectionType' failed to satisfy constraint: Member must satisfy enum value set: [ALL, INCLUDE, KEYS_ONLY]", p.ProjectionType)
+	case p.ProjectionType != projectInclude && len(p.NonKeyAttributes) > 0:
+		return validation("One or more parameter values were invalid: ProjectionType is %s, but NonKeyAttributes is specified", p.ProjectionType)
+	case p.ProjectionType == projectInclude && len(p.NonKeyAttributes) == 0:
+		return validation("One or more parameter values were invalid: NonKeyAttributes must be specified when ProjectionType is INCLUDE")
+	}
+	return nil
+}
+
 // newIndex validates one index definition.
 func newIndex(name string, schema []gen.KeySchemaElement, p *gen.Projection, types map[string]string, global bool) (index, error) {
 	if !validTableName.MatchString(name) {
@@ -137,16 +152,8 @@ func newIndex(name string, schema []gen.KeySchemaElement, p *gen.Projection, typ
 	if err != nil {
 		return index{}, err
 	}
-	if p == nil {
-		return index{}, validation("One or more parameter values were invalid: Projection must be specified for index: %s", name)
-	}
-	switch {
-	case p.ProjectionType != projectAll && p.ProjectionType != projectKeys && p.ProjectionType != projectInclude:
-		return index{}, validation("1 validation error detected: Value '%s' at 'projection.projectionType' failed to satisfy constraint: Member must satisfy enum value set: [ALL, INCLUDE, KEYS_ONLY]", p.ProjectionType)
-	case p.ProjectionType != projectInclude && len(p.NonKeyAttributes) > 0:
-		return index{}, validation("One or more parameter values were invalid: ProjectionType is %s, but NonKeyAttributes is specified", p.ProjectionType)
-	case p.ProjectionType == projectInclude && len(p.NonKeyAttributes) == 0:
-		return index{}, validation("One or more parameter values were invalid: NonKeyAttributes must be specified when ProjectionType is INCLUDE")
+	if err := checkProjection(name, p); err != nil {
+		return index{}, err
 	}
 	return index{Name: name, Global: global, HashName: hash.name, HashType: hash.kind, RangeName: rng.name, RangeType: rng.kind,
 		Projection: p.ProjectionType, NonKey: p.NonKeyAttributes}, nil

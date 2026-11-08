@@ -166,7 +166,7 @@ func TestCreateTableValidation(t *testing.T) {
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,"BillingMode":"FREE"}`, validationError, "billingMode"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"StreamSpecification":{"StreamEnabled":true}}`, validationError, "StreamViewType must be set"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"Tags":[{"Key":"aws:k","Value":"v"}]}`, validationError, "reserved prefix aws:"},
-		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, notImplemented, "Vector indexes"},
+		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"VectorIndexes":[{}]}`, validationError, "indexName"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"ResourcePolicy":"{}"}`, validationError, "Invalid policy document"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSourceArn":"arn"}`, notImplemented, "Creating replicas with CreateTable"},
 		{`{"TableName":"tt1",` + defs + `,` + schema + `,` + ppr + `,"GlobalTableSettingsReplicationMode":"x"}`, notImplemented, "Creating replicas with CreateTable"},

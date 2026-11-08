@@ -52,7 +52,7 @@
     },
     "CreateTable": {
       "level": "partial",
-      "gaps": "Tables, indexes and streams are active at once. Global tables and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Tables, indexes, vector indexes and streams are active at once. Creating replicas with CreateTable is rejected; add them with UpdateTable. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBTables"
       ],
@@ -172,7 +172,7 @@
     },
     "DescribeTable": {
       "level": "partial",
-      "gaps": "Item count and size are exact and current, where AWS updates them about every six hours.",
+      "gaps": "Item count and size are exact and current, where AWS updates them about every six hours. Vector indexes report an item count and size of 0.",
       "sdkTests": [
         "TestSDKDynamoDBTables"
       ],
@@ -350,6 +350,16 @@
         "TestScanValidation"
       ]
     },
+    "SearchVectors": {
+      "level": "partial",
+      "gaps": "Searches compare the search vector with every indexed item's vector, so results are exact where AWS's are approximate, and searches slow down as the table grows. Search conditions are limited, as on AWS, to equality tests of HASH and INLINE_FILTER attributes joined with AND. ConsumedCapacity reports 4 bytes per dimension of the search vector.",
+      "sdkTests": [
+        "TestSDKDynamoDBVectorSearch"
+      ],
+      "errorTests": [
+        "TestSearchVectorsValidation"
+      ]
+    },
     "TagResource": {
       "level": "partial",
       "gaps": "Only tables can be tagged.",
@@ -442,10 +452,11 @@
     },
     "UpdateTable": {
       "level": "partial",
-      "gaps": "Changes, including a new global index and its backfill, a new stream or a new replica and its copy of the items, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Replicas are copied to synchronously, and capacity and index changes apply to every replica. Provisioned tables can have replicas without write auto scaling. Disassociating replicas, Multi-Region strong consistency, settings replication modes and vector indexes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
+      "gaps": "Changes, including a new global index and its backfill, a new vector index, a new stream or a new replica and its copy of the items, take effect before the call returns, so nothing is ever in an UPDATING or CREATING state. Replicas are copied to synchronously, and capacity, index and vector index changes apply to every replica. Provisioned tables can have replicas without write auto scaling. Disassociating replicas, Multi-Region strong consistency, and settings replication modes are rejected. Encryption, table class, on-demand and warm throughput settings are accepted but have no effect.",
       "sdkTests": [
         "TestSDKDynamoDBGlobalTables",
-        "TestSDKDynamoDBIndexes"
+        "TestSDKDynamoDBIndexes",
+        "TestSDKDynamoDBVectorSearch"
       ],
       "errorTests": [
         "TestReplicaUpdateValidation",

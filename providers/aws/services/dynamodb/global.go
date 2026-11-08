@@ -275,16 +275,16 @@ func (s *Service) dropReplica(ctx context.Context, tx *sql.Tx, t *table, region 
 	return err
 }
 
-// syncReplicas copies capacity and index changes to the table's other replicas.
+// syncReplicas copies capacity, index and vector index changes to the table's other replicas.
 func (s *Service) syncReplicas(ctx context.Context, tx *sql.Tx, t table, in *gen.UpdateTableInput, created string) error {
-	if in.BillingMode == "" && in.ProvisionedThroughput == nil && len(in.GlobalSecondaryIndexUpdates) == 0 {
+	if in.BillingMode == "" && in.ProvisionedThroughput == nil && len(in.GlobalSecondaryIndexUpdates) == 0 && len(in.VectorIndexUpdates) == 0 {
 		return nil
 	}
 	replicas, err := replicasOf(ctx, tx, t)
 	for _, r := range replicas {
 		r.indexes = t.indexes
-		_, err = tx.ExecContext(ctx, `UPDATE tables SET billing_mode = ?, read_units = ?, write_units = ?, indexes = ? WHERE id = ?`,
-			t.billing, t.readUnits, t.writeUnits, mustJSON(t.indexes), r.rowID)
+		_, err = tx.ExecContext(ctx, `UPDATE tables SET billing_mode = ?, read_units = ?, write_units = ?, indexes = ?, vectors = ? WHERE id = ?`,
+			t.billing, t.readUnits, t.writeUnits, mustJSON(t.indexes), vectorsJSON(t.vectors), r.rowID)
 		if err == nil {
 			err = s.applyIndexData(ctx, tx, r, in, created)
 		}
@@ -336,14 +336,15 @@ func membersOf(ctx context.Context, q rowsQuerier, account, name string) ([]tabl
 	return members, nil
 }
 
-// shape is a table's key schema and indexes, which every replica must share.
+// shape is a table's key schema, indexes and vector indexes, which every replica must share.
 func shape(t table) string {
 	indexes := slices.Clone(t.indexes)
 	for i := range indexes {
 		indexes[i].ReadUnits, indexes[i].WriteUnits = 0, 0
 	}
 	slices.SortFunc(indexes, func(a, b index) int { return strings.Compare(a.Name, b.Name) })
-	return fmt.Sprint(t.hash, t.rng) + mustJSON(indexes)
+	vectors := slices.SortedFunc(slices.Values(t.vectors), func(a, b vectorIndex) int { return strings.Compare(a.Name, b.Name) })
+	return fmt.Sprint(t.hash, t.rng) + mustJSON(indexes) + vectorsJSON(vectors)
 }
 
 // joinable checks that a region's table can join a version 2017.11.29 global table: it

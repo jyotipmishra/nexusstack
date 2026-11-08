@@ -643,3 +643,54 @@ func TestSDKDynamoDBGlobalTables(t *testing.T) {
 		t.Fatalf("DescribeGlobalTable(missing) = %v", err)
 	}
 }
+
+func TestSDKDynamoDBVectorSearch(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	vec := func(xs ...string) *ddbtypes.AttributeValueMemberL {
+		l := &ddbtypes.AttributeValueMemberL{}
+		for _, x := range xs {
+			l.Value = append(l.Value, n(x))
+		}
+		return l
+	}
+	_, err := c.CreateTable(ctx, &dynamodb.CreateTableInput{
+		TableName:            aws.String("docs"),
+		AttributeDefinitions: []ddbtypes.AttributeDefinition{{AttributeName: aws.String("pk"), AttributeType: ddbtypes.ScalarAttributeTypeS}},
+		KeySchema:            []ddbtypes.KeySchemaElement{{AttributeName: aws.String("pk"), KeyType: ddbtypes.KeyTypeHash}},
+		BillingMode:          ddbtypes.BillingModePayPerRequest,
+		VectorIndexes: []ddbtypes.VectorIndex{{
+			IndexName: aws.String("byEmbedding"), VectorAttribute: &ddbtypes.VectorAttributeDefinition{AttributeName: aws.String("embedding")},
+			Dimensions: aws.Int64(2), DistanceFunction: ddbtypes.VectorDistanceFunctionCosine,
+			Projection:   &ddbtypes.Projection{ProjectionType: ddbtypes.ProjectionTypeAll},
+			SearchSchema: []ddbtypes.SearchSchemaElement{{AttributeName: aws.String("tenant"), SearchSchemaElementType: ddbtypes.SearchSchemaElementTypeHash}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for pk, v := range map[string][]string{"a": {"1", "0"}, "b": {"0", "1"}, "c": {"0.6", "0.8"}} {
+		if _, err := c.PutItem(ctx, &dynamodb.PutItemInput{TableName: aws.String("docs"), Item: map[string]ddbtypes.AttributeValue{"pk": s(pk), "tenant": s("t1"), "embedding": vec(v...)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := c.SearchVectors(ctx, &dynamodb.SearchVectorsInput{
+		TableName: aws.String("docs"), IndexName: aws.String("byEmbedding"), TopK: aws.Int32(2),
+		SearchVector:              vec("1", "0.1").Value,
+		SearchConditionExpression: aws.String("tenant = :t"),
+		ExpressionAttributeValues: map[string]ddbtypes.AttributeValue{":t": s("t1")},
+	})
+	if err != nil || len(out.SearchResults) != 2 || out.SearchResults[0].Item["pk"].(*ddbtypes.AttributeValueMemberS).Value != "a" || out.SearchResults[0].Score > out.SearchResults[1].Score {
+		t.Fatalf("SearchVectors = %+v, %v", out, err)
+	}
+	if _, err := c.UpdateTable(ctx, &dynamodb.UpdateTableInput{TableName: aws.String("docs"), VectorIndexUpdates: []ddbtypes.VectorIndexUpdate{
+		{Delete: &ddbtypes.DeleteVectorIndexAction{IndexName: aws.String("byEmbedding")}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.SearchVectors(ctx, &dynamodb.SearchVectorsInput{TableName: aws.String("docs"), IndexName: aws.String("byEmbedding"), TopK: aws.Int32(1), SearchVector: vec("1", "0").Value})
+	var missing *ddbtypes.ResourceNotFoundException
+	if !errors.As(err, &missing) {
+		t.Fatalf("after the index was deleted: %v", err)
+	}
+}
