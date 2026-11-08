@@ -197,7 +197,15 @@ func (s *Service) DeleteBucket(ctx context.Context, in *gen.DeleteBucketRequest)
 			e.Fields = map[string]any{"BucketName": in.Bucket}
 			return e
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM buckets WHERE name = ?`, in.Bucket)
+		// Uploads in progress go with the bucket.
+		_, err := tx.ExecContext(ctx, `DELETE FROM upload_parts WHERE upload IN (SELECT id FROM uploads WHERE bucket = ?)`, in.Bucket)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM uploads WHERE bucket = ?`, in.Bucket); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM buckets WHERE name = ?`, in.Bucket)
 		return err
 	})
 	if err != nil {

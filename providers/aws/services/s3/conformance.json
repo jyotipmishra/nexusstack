@@ -1,5 +1,25 @@
 {
   "operations": {
+    "AbortMultipartUpload": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestAbortMultipartUpload"
+      ]
+    },
+    "CompleteMultipartUpload": {
+      "level": "partial",
+      "gaps": "A full-object checksum is computed by reading the parts again. The object refers to its parts rather than copying them. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestMultipartErrors"
+      ]
+    },
     "CopyObject": {
       "level": "partial",
       "gaps": "Copies are instant and share the source's stored contents. Customer-provided keys and copies through access points aren't supported yet. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -18,6 +38,16 @@
       ],
       "errorTests": [
         "TestCreateBucketValidation"
+      ]
+    },
+    "CreateMultipartUpload": {
+      "level": "partial",
+      "gaps": "Lifecycle rules don't abort incomplete uploads yet, so they stay until completed or aborted. Customer-provided keys, grant headers and Object Lock aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestMultipartErrors"
       ]
     },
     "DeleteBucket": {
@@ -63,7 +93,7 @@
     },
     "GetObject": {
       "level": "partial",
-      "gaps": "Archived objects can't be restored yet, so they can't be read. Multipart objects don't exist yet, so every object has one part. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "Archived objects can't be restored yet, so they can't be read. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3Objects"
       ],
@@ -103,6 +133,16 @@
         "TestListBuckets"
       ]
     },
+    "ListMultipartUploads": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestListMultipartUploads"
+      ]
+    },
     "ListObjects": {
       "level": "partial",
       "gaps": "Optional object attributes aren't reported. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -123,6 +163,16 @@
         "TestListObjectsV2"
       ]
     },
+    "ListParts": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestListParts"
+      ]
+    },
     "PutObject": {
       "level": "partial",
       "gaps": "Encryption settings are kept and reported, but contents are stored unencrypted. Customer-provided keys, grant headers, Object Lock and appends aren't supported yet. Signed aws-chunked uploads are accepted, but their chunk signatures aren't checked. Buckets aren't versioned yet, so every object's version is null. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -133,6 +183,26 @@
         "TestPutObjectValidation",
         "TestPutObjectChecksums",
         "TestChunkedUploads"
+      ]
+    },
+    "UploadPart": {
+      "level": "partial",
+      "gaps": "Customer-provided keys aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestMultipartErrors"
+      ]
+    },
+    "UploadPartCopy": {
+      "level": "partial",
+      "gaps": "The copied range is stored again rather than shared. Customer-provided keys aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3MultipartUploads"
+      ],
+      "errorTests": [
+        "TestUploadPartCopy"
       ]
     }
   }

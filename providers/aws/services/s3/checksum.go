@@ -59,7 +59,7 @@ type expectedChecksum struct {
 	trailer   bool
 }
 
-func chooseChecksum(declared string, values checksumValues, trailer string) (expectedChecksum, error) {
+func chooseChecksum(declared string, values checksumValues, trailer, fallback string) (expectedChecksum, error) {
 	var c expectedChecksum
 	for _, name := range unsupportedChecksums {
 		if declared == name || values[name] != "" {
@@ -95,7 +95,7 @@ func chooseChecksum(declared string, values checksumValues, trailer string) (exp
 	case declared != "":
 		c.algorithm = declared
 	case c.algorithm == "":
-		c.algorithm = defaultChecksum
+		c.algorithm = fallback
 	}
 	return c, nil
 }

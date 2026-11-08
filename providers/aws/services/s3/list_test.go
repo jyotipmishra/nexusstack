@@ -124,7 +124,7 @@ func TestListObjectsV2PagesLargeBuckets(t *testing.T) {
 	// Uploading this many objects is slow, so the rest are copies of z's row.
 	e.sabotage(t, `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < `+itoa(listBatch+4)+`)
 		INSERT INTO objects (`+objectColumns+`) SELECT bucket, printf('dir/%04d', i), version, blob, size, etag, modified, content_type,
-		headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags FROM objects, n WHERE key = 'z'`)
+		headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags, checksum_type, parts FROM objects, n WHERE key = 'z'`)
 	// Each query reads a batch, so a long run of keys under one prefix takes several.
 	out, err := e.s.ListObjectsV2(e.ctx, &gen.ListObjectsV2Request{Bucket: "big", Delimiter: "/"})
 	if err != nil || page(out.Contents, out.CommonPrefixes) != "z | dir/" {

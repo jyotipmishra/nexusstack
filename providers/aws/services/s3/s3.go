@@ -82,6 +82,42 @@ CREATE TABLE objects (
 	UNIQUE (bucket, key, version)
 );
 CREATE INDEX objects_by_blob ON objects (blob);
+`, `
+ALTER TABLE objects ADD COLUMN checksum_type TEXT NOT NULL DEFAULT 'FULL_OBJECT';
+ALTER TABLE objects ADD COLUMN parts INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE object_parts (
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL,
+	number INTEGER NOT NULL,
+	blob TEXT NOT NULL,
+	size INTEGER NOT NULL,
+	etag TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	PRIMARY KEY (bucket, key, version, number)
+) WITHOUT ROWID;
+CREATE INDEX object_parts_by_blob ON object_parts (blob);
+CREATE TABLE uploads (
+	id TEXT PRIMARY KEY,
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	initiated INTEGER NOT NULL,
+	settings TEXT NOT NULL,
+	checksum_algorithm TEXT NOT NULL,
+	checksum_type TEXT NOT NULL
+);
+CREATE INDEX uploads_by_key ON uploads (bucket, key, initiated, id);
+CREATE TABLE upload_parts (
+	upload TEXT NOT NULL,
+	number INTEGER NOT NULL,
+	blob TEXT NOT NULL,
+	size INTEGER NOT NULL,
+	etag TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	modified INTEGER NOT NULL,
+	PRIMARY KEY (upload, number)
+) WITHOUT ROWID;
+CREATE INDEX upload_parts_by_blob ON upload_parts (blob);
 `}
 
 //go:embed conformance.json
@@ -136,7 +172,8 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 func (s *Service) collectBlobs(ctx context.Context, _ scheduler.Timer) error {
 	_, err := s.blobs.GC(func(hash string) (bool, error) {
 		var live bool
-		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE blob = ?)`, hash).Scan(&live)
+		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE blob = ?)
+			OR EXISTS (SELECT 1 FROM object_parts WHERE blob = ?) OR EXISTS (SELECT 1 FROM upload_parts WHERE blob = ?)`, hash, hash, hash).Scan(&live)
 		return live, err
 	}, gcMinAge)
 	return err

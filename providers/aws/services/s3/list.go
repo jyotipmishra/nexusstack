@@ -125,7 +125,7 @@ func (s *Service) listEntries(page listed, enc encoder, owner *gen.Owner) ([]gen
 		size := o.size
 		contents = append(contents, gen.Object{
 			Key: enc.encode(o.key), LastModified: o.lastModified(), ETag: o.quotedETag(), Size: &size, StorageClass: o.storageClass,
-			Owner: owner, ChecksumAlgorithm: []string{o.checksumAlgorithm}, ChecksumType: checksumFull,
+			Owner: owner, ChecksumAlgorithm: []string{o.checksumAlgorithm}, ChecksumType: o.checksumType,
 		})
 	}
 	var prefixes []gen.CommonPrefix

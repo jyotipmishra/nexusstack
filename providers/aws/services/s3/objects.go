@@ -66,9 +66,23 @@ type object struct {
 	sse, kmsKey          string
 	acl                  string
 	tags                 []gen.Tag
+	checksumType         string
+	partCount            int32
+	// parts are a multipart object's parts, in order. They're loaded when a read needs them.
+	parts []part
 }
 
-const objectColumns = `bucket, key, version, blob, size, etag, modified, content_type, headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags`
+// part is one part of a multipart object or upload, stored as its own blob.
+type part struct {
+	number   int32
+	blob     string
+	size     int64
+	etag     string
+	checksum string
+	modified int64
+}
+
+const objectColumns = `bucket, key, version, blob, size, etag, modified, content_type, headers, metadata, storage_class, checksum_algorithm, checksum, sse, kms_key, acl, tags, checksum_type, parts`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -76,7 +90,7 @@ func scanObject(row scanner) (object, error) {
 	var o object
 	var headers, metadata, tags string
 	err := row.Scan(&o.bucket, &o.key, &o.version, &o.blob, &o.size, &o.etag, &o.modified, &o.contentType, &headers, &metadata,
-		&o.storageClass, &o.checksumAlgorithm, &o.checksum, &o.sse, &o.kmsKey, &o.acl, &tags)
+		&o.storageClass, &o.checksumAlgorithm, &o.checksum, &o.sse, &o.kmsKey, &o.acl, &tags, &o.checksumType, &o.partCount)
 	if err != nil {
 		return o, err
 	}
@@ -92,6 +106,29 @@ func (o object) lastModified() *time.Time {
 
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+// loadParts reads a multipart object's parts.
+func loadParts(ctx context.Context, q querier, o *object) error {
+	if o.partCount == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT number, blob, size, etag, checksum FROM object_parts
+		WHERE bucket = ? AND key = ? AND version = ? ORDER BY number`, o.bucket, o.key, o.version)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	o.parts = nil
+	for rows.Next() {
+		var p part
+		if err := rows.Scan(&p.number, &p.blob, &p.size, &p.etag, &p.checksum); err != nil {
+			return err
+		}
+		o.parts = append(o.parts, p)
+	}
+	return rows.Err()
 }
 
 // currentObject returns the object stored under a key, if there is one.
@@ -276,6 +313,8 @@ type upload struct {
 	declaredAlgorithm string
 	checksums         checksumValues
 	contentEncoding   string
+	// fallback is the algorithm used when the request names none.
+	fallback string
 }
 
 // received is an upload once it's stored and checked.
@@ -298,7 +337,14 @@ func (s *Service) receive(ctx context.Context, u upload) (received, error) {
 	if chunked {
 		trailer = headers.Get("X-Amz-Trailer")
 	}
-	expect, err := chooseChecksum(u.declaredAlgorithm, u.checksums, trailer)
+	fallback := u.fallback
+	if fallback == "" {
+		fallback = defaultChecksum
+	}
+	expect, err := chooseChecksum(u.declaredAlgorithm, u.checksums, trailer, fallback)
+	if err == nil && u.fallback != "" && expect.algorithm != u.fallback {
+		err = invalidChecksum("Checksum Type mismatch occurred, expected checksum Type: " + strings.ToLower(u.fallback) + ", actual checksum Type: " + strings.ToLower(expect.algorithm))
+	}
 	if err != nil {
 		return received{}, err
 	}
@@ -372,34 +418,55 @@ func checkWriteConditions(c writeConditions) error {
 // save stores an object's metadata, replacing what the key held, once the bucket and
 // the conditions are confirmed in the same transaction.
 func (s *Service) save(ctx context.Context, o object, c writeConditions) error {
+	return store.InTx(ctx, s.db, func(tx *sql.Tx) error { return s.saveTx(ctx, tx, o, c) })
+}
+
+// saveTx is save within a transaction the caller manages.
+func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions) error {
 	headers, _ := json.Marshal(o.headers) // These hold only strings.
 	metadata, _ := json.Marshal(o.metadata)
 	tags, _ := json.Marshal(o.tags)
-	return store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buckets WHERE name = ?)`, o.bucket).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return noSuchBucket(o.bucket) // Deleted while the contents were uploading.
-		}
-		existing, found, err := currentObject(ctx, tx, o.bucket, o.key)
-		if err != nil {
-			return err
-		}
-		existing.key = o.key
-		if err := c.check(existing, found); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO objects (`+objectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (bucket, key, version) DO UPDATE SET blob = excluded.blob, size = excluded.size, etag = excluded.etag,
-			modified = excluded.modified, content_type = excluded.content_type, headers = excluded.headers, metadata = excluded.metadata,
-			storage_class = excluded.storage_class, checksum_algorithm = excluded.checksum_algorithm, checksum = excluded.checksum,
-			sse = excluded.sse, kms_key = excluded.kms_key, acl = excluded.acl, tags = excluded.tags`,
-			o.bucket, o.key, o.version, o.blob, o.size, o.etag, o.modified, o.contentType, string(headers), string(metadata),
-			o.storageClass, o.checksumAlgorithm, o.checksum, o.sse, o.kmsKey, o.acl, string(tags))
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM buckets WHERE name = ?)`, o.bucket).Scan(&exists); err != nil {
 		return err
-	})
+	}
+	if !exists {
+		return noSuchBucket(o.bucket) // Deleted while the contents were uploading.
+	}
+	existing, found, err := currentObject(ctx, tx, o.bucket, o.key)
+	if err != nil {
+		return err
+	}
+	existing.key = o.key
+	if err := c.check(existing, found); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO objects (`+objectColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (bucket, key, version) DO UPDATE SET blob = excluded.blob, size = excluded.size, etag = excluded.etag,
+		modified = excluded.modified, content_type = excluded.content_type, headers = excluded.headers, metadata = excluded.metadata,
+		storage_class = excluded.storage_class, checksum_algorithm = excluded.checksum_algorithm, checksum = excluded.checksum,
+		sse = excluded.sse, kms_key = excluded.kms_key, acl = excluded.acl, tags = excluded.tags,
+		checksum_type = excluded.checksum_type, parts = excluded.parts`,
+		o.bucket, o.key, o.version, o.blob, o.size, o.etag, o.modified, o.contentType, string(headers), string(metadata),
+		o.storageClass, o.checksumAlgorithm, o.checksum, o.sse, o.kmsKey, o.acl, string(tags), o.checksumType, len(o.parts))
+	if err != nil {
+		return err
+	}
+	if err := deleteParts(ctx, tx, o.bucket, o.key, o.version); err != nil {
+		return err
+	}
+	for _, p := range o.parts {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO object_parts (bucket, key, version, number, blob, size, etag, checksum) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			o.bucket, o.key, o.version, p.number, p.blob, p.size, p.etag, p.checksum); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteParts(ctx context.Context, tx *sql.Tx, bucket, key, version string) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM object_parts WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version)
+	return err
 }
 
 func newObject(bucket, key string, r received, st settings, now int64) object {
@@ -407,6 +474,7 @@ func newObject(bucket, key string, r received, st settings, now int64) object {
 		bucket: bucket, key: key, version: nullVersion, blob: r.ref.SHA256, size: r.ref.Size, etag: r.ref.MD5, modified: now,
 		contentType: st.contentType, headers: st.headers, metadata: st.metadata, storageClass: st.storageClass,
 		checksumAlgorithm: r.checksumAlgorithm, checksum: r.checksum, sse: st.sse, kmsKey: st.kmsKey, acl: st.acl, tags: st.tags,
+		checksumType: checksumFull,
 	}
 }
 
@@ -444,7 +512,7 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	if err := s.save(ctx, o, conditions); err != nil {
 		return nil, err
 	}
-	out := &gen.PutObjectOutput{ETag: o.quotedETag(), ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, ChecksumType: checksumFull}
+	out := &gen.PutObjectOutput{ETag: o.quotedETag(), ServerSideEncryption: o.sse, SSEKMSKeyId: o.kmsKey, ChecksumType: o.checksumType}
 	setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
 	return out, nil
 }
@@ -504,20 +572,31 @@ func invalidRange(header string, size int64) error {
 
 // chooseRange interprets a Range header or part number. As on S3, a range it can't parse,
 // or one with several parts, is ignored and the whole object is returned.
-func chooseRange(size int64, header string, part *int32) (byteRange, error) {
+func chooseRange(o object, header string, number *int32) (byteRange, error) {
+	size := o.size
 	whole := byteRange{start: 0, end: size - 1}
-	if part != nil {
+	if number != nil {
+		// An object uploaded in one go has a single part: all of it.
+		sizes := []int64{size}
+		if len(o.parts) > 0 {
+			sizes = nil
+			for _, p := range o.parts {
+				sizes = append(sizes, p.size)
+			}
+		}
 		switch {
 		case header != "":
 			return whole, invalidRequest("Cannot specify both Range header and partNumber query parameter")
-		case *part < 1 || *part > maxParts:
+		case *number < 1 || *number > maxParts:
 			return whole, invalidArgument("Part number must be an integer between 1 and 10000, inclusive")
-		case *part > 1:
+		case int(*number) > len(sizes):
 			return whole, s3Error("InvalidPartNumber", http.StatusRequestedRangeNotSatisfiable, "The requested partnumber is not satisfiable")
 		}
-		// An object uploaded in one go has a single part: all of it.
-		whole.partial = size > 0
-		return whole, nil
+		var start int64
+		for _, n := range sizes[:*number-1] {
+			start += n
+		}
+		return byteRange{start: start, end: start + sizes[*number-1] - 1, partial: size > 0}, nil
 	}
 	spec, ok := strings.CutPrefix(header, "bytes=")
 	if !ok || strings.Contains(spec, ",") {
@@ -571,16 +650,45 @@ func override(requested, stored string) string {
 	return stored
 }
 
-// open returns the part of an object's contents a read asked for.
+// open returns the part of an object's contents a read asked for. A multipart object's
+// contents span its parts' blobs.
 func (s *Service) open(o object, r byteRange) (io.ReadCloser, error) {
-	f, err := s.blobs.Open(o.blob)
-	if err != nil {
-		return nil, err
+	pieces := o.parts
+	if len(pieces) == 0 {
+		pieces = []part{{blob: o.blob, size: o.size}}
+	}
+	var readers []io.Reader
+	var files closers
+	var offset int64
+	for _, p := range pieces {
+		from, to := max(r.start, offset), min(r.end, offset+p.size-1)
+		offset += p.size
+		if from > to {
+			continue
+		}
+		f, err := s.blobs.Open(p.blob)
+		if err != nil {
+			_ = files.Close()
+			return nil, err
+		}
+		files = append(files, f)
+		readers = append(readers, io.NewSectionReader(f, from-(offset-p.size), to-from+1))
 	}
 	return struct {
 		io.Reader
 		io.Closer
-	}{io.NewSectionReader(f, r.start, r.length()), f}, nil
+	}{io.MultiReader(readers...), files}, nil
+}
+
+// closers closes several files as one.
+type closers []io.Closer
+
+func (c closers) Close() error {
+	var errs []error
+	for _, f := range c {
+		errs = append(errs, f.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // readObject finds and checks an object for GetObject and HeadObject.
@@ -592,7 +700,10 @@ func (s *Service) readObject(ctx context.Context, bucketName, key, version, expe
 	if err := c.check(o); err != nil {
 		return o, byteRange{}, err
 	}
-	r, err := chooseRange(o.size, rangeHeader, part)
+	if err := loadParts(ctx, s.db, &o); err != nil {
+		return o, byteRange{}, err
+	}
+	r, err := chooseRange(o, rangeHeader, part)
 	return o, r, err
 }
 
@@ -601,6 +712,12 @@ func contentRange(r byteRange, size int64) string {
 		return ""
 	}
 	return "bytes " + strconv.FormatInt(r.start, 10) + "-" + strconv.FormatInt(r.end, 10) + "/" + strconv.FormatInt(size, 10)
+}
+
+// partsCount is how many parts an object has: one, unless it was uploaded in parts.
+func partsCount(o object) *int32 {
+	n := max(int32(1), int32(len(o.parts)))
+	return &n
 }
 
 func storageClassHeader(class string) string {
@@ -645,12 +762,11 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	if in.PartNumber != nil {
-		one := int32(1)
-		out.PartsCount = &one
+		out.PartsCount = partsCount(o)
 	}
 	// A checksum covers the whole object, so a range read doesn't report it.
 	if strings.EqualFold(in.ChecksumMode, "ENABLED") && !r.partial {
-		out.ChecksumType = checksumFull
+		out.ChecksumType = o.checksumType
 		setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
 	}
 	return out, nil
@@ -676,11 +792,10 @@ func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*g
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	if in.PartNumber != nil {
-		one := int32(1)
-		out.PartsCount = &one
+		out.PartsCount = partsCount(o)
 	}
 	if strings.EqualFold(in.ChecksumMode, "ENABLED") && !r.partial {
-		out.ChecksumType = checksumFull
+		out.ChecksumType = o.checksumType
 		setChecksum(&out.ChecksumCRC32, &out.ChecksumCRC32C, &out.ChecksumCRC64NVME, &out.ChecksumSHA1, &out.ChecksumSHA256, &out.ChecksumMD5, &out.ChecksumSHA512, o)
 	}
 	return out, nil
@@ -721,8 +836,10 @@ func deleteObject(ctx context.Context, tx *sql.Tx, bucket, key string, c deleteC
 	if err := c.check(o, found); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion)
-	return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, nullVersion); err != nil {
+		return err
+	}
+	return deleteParts(ctx, tx, bucket, key, nullVersion)
 }
 
 // DeleteObject deletes an object. Deleting a key that holds nothing succeeds, as on S3.
@@ -851,6 +968,9 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 		// A copy reports every failed condition as 412, even those a read reports as 304.
 		return nil, preconditionFailed("x-amz-copy-source-If-Match")
 	}
+	if err := loadParts(ctx, s.db, &src); err != nil {
+		return nil, err
+	}
 	dst, err := s.copied(src, in, opts)
 	if err != nil {
 		return nil, err
@@ -862,7 +982,7 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	if err := s.save(ctx, dst, conditions); err != nil {
 		return nil, err
 	}
-	result := &gen.CopyObjectResult{ETag: dst.quotedETag(), LastModified: dst.lastModified(), ChecksumType: checksumFull}
+	result := &gen.CopyObjectResult{ETag: dst.quotedETag(), LastModified: dst.lastModified(), ChecksumType: dst.checksumType}
 	setChecksum(&result.ChecksumCRC32, &result.ChecksumCRC32C, &result.ChecksumCRC64NVME, &result.ChecksumSHA1, &result.ChecksumSHA256, &result.ChecksumMD5, &result.ChecksumSHA512, dst)
 	return &gen.CopyObjectOutput{CopyObjectResult: result, ServerSideEncryption: dst.sse, SSEKMSKeyId: dst.kmsKey}, nil
 }
@@ -887,15 +1007,24 @@ func (s *Service) copied(src object, in *gen.CopyObjectRequest, opts writeOption
 	if algorithm == "" || algorithm == src.checksumAlgorithm {
 		return dst, nil
 	}
-	f, err := s.blobs.Open(src.blob)
+	sum, err := s.checksumOf(src, algorithm)
 	if err != nil {
 		return dst, err
 	}
-	defer f.Close()
-	h := checksums[algorithm]()
-	if _, err := io.Copy(h, f); err != nil {
-		return dst, err
-	}
-	dst.checksumAlgorithm, dst.checksum = algorithm, encodeSum(h)
+	dst.checksumAlgorithm, dst.checksum, dst.checksumType = algorithm, sum, checksumFull
 	return dst, nil
+}
+
+// checksumOf calculates a checksum of an object's whole contents.
+func (s *Service) checksumOf(o object, algorithm string) (string, error) {
+	r, err := s.open(o, byteRange{start: 0, end: o.size - 1})
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	h := checksums[algorithm]()
+	if _, err := io.Copy(h, r); err != nil {
+		return "", err
+	}
+	return encodeSum(h), nil
 }

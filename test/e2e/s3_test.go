@@ -234,3 +234,63 @@ func TestSDKS3Objects(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSDKS3MultipartUploads(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("videos")}); err != nil {
+		t.Fatal(err)
+	}
+	created, err := c.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("videos"), Key: aws.String("movie.mp4"),
+		ContentType: aws.String("video/mp4"), ChecksumAlgorithm: s3types.ChecksumAlgorithmCrc32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := strings.Repeat("a", 5<<20)
+	var parts []s3types.CompletedPart
+	for i, contents := range []string{first, "the end"} {
+		out, err := c.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String("videos"), Key: aws.String("movie.mp4"), UploadId: created.UploadId,
+			PartNumber: aws.Int32(int32(i + 1)), Body: strings.NewReader(contents), ChecksumAlgorithm: s3types.ChecksumAlgorithmCrc32})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, s3types.CompletedPart{PartNumber: aws.Int32(int32(i + 1)), ETag: out.ETag, ChecksumCRC32: out.ChecksumCRC32})
+	}
+	uploads, err := c.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String("videos")})
+	if err != nil || len(uploads.Uploads) != 1 {
+		t.Fatalf("%+v %v", uploads, err)
+	}
+	listed, err := c.ListParts(ctx, &s3.ListPartsInput{Bucket: aws.String("videos"), Key: aws.String("movie.mp4"), UploadId: created.UploadId})
+	if err != nil || len(listed.Parts) != 2 {
+		t.Fatalf("%+v %v", listed, err)
+	}
+	done, err := c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String("videos"), Key: aws.String("movie.mp4"),
+		UploadId: created.UploadId, MultipartUpload: &s3types.CompletedMultipartUpload{Parts: parts}})
+	if err != nil || !strings.HasSuffix(aws.ToString(done.ETag), `-2"`) {
+		t.Fatalf("%+v %v", done, err)
+	}
+	got, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("videos"), Key: aws.String("movie.mp4"), PartNumber: aws.Int32(2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := io.ReadAll(got.Body); string(data) != "the end" || aws.ToInt32(got.PartsCount) != 2 || aws.ToString(got.ContentType) != "video/mp4" {
+		t.Fatalf("%q %+v", data, got)
+	}
+
+	// An upload can be copied into from an existing object, and abandoned.
+	again, err := c.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("videos"), Key: aws.String("trailer.mp4")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := c.UploadPartCopy(ctx, &s3.UploadPartCopyInput{Bucket: aws.String("videos"), Key: aws.String("trailer.mp4"), UploadId: again.UploadId,
+		PartNumber: aws.Int32(1), CopySource: aws.String("videos/movie.mp4"), CopySourceRange: aws.String("bytes=5242880-5242886")})
+	if err != nil || aws.ToString(copied.CopyPartResult.ETag) == "" {
+		t.Fatalf("%+v %v", copied, err)
+	}
+	if _, err := c.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("videos"), Key: aws.String("trailer.mp4"), UploadId: again.UploadId}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.ListParts(ctx, &s3.ListPartsInput{Bucket: aws.String("videos"), Key: aws.String("trailer.mp4"), UploadId: again.UploadId})
+	wantAPICode(t, err, "NoSuchUpload") // ListParts' model doesn't list the error, so only its code arrives.
+}

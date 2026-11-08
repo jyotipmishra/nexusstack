@@ -30,7 +30,8 @@ Milestone M0 is in progress. This section reflects what's actually been run.
 | DynamoDB Streams | All 4 operations at `partial`: ListStreams, DescribeStream, GetShardIterator and GetRecords. Reads the changes DynamoDB records, kept for 24 hours. Each stream has one shard |
 | AWS Query protocol | Built: form-encoded requests and XML responses, as STS and IAM use, including maps, binary data and unions |
 | AWS REST-XML protocol | Built, as S3 uses: routing by method, path and query, with `x-id` telling apart operations that share a route; streaming bodies; S3-style XML errors with request IDs |
-| S3 | 13 of 112 operations at `partial`: buckets (create, delete, head, list, location) and objects (put, get, head, copy, delete, batch delete, and both list versions). Bucket names are global across accounts and each bucket lives in one region; requests through another region are redirected. Objects support ranges, conditional reads and writes, response overrides, user metadata, tags, storage classes, and every checksum the standard library offers, with CRC64NVME added when none is sent, as S3 does. aws-chunked uploads with trailing checksums work. Path-style and virtual-hosted-style (`<bucket>.s3.nexus.localhost`) addressing both work. Uploads go up to 5 GiB. No versioning or multipart uploads yet |
+| S3 | 20 of 112 operations at `partial`: buckets (create, delete, head, list, location), objects (put, get, head, copy, delete, batch delete, and both list versions) and multipart uploads (create, upload part, upload part copy, complete, abort, list parts, list uploads). A multipart object refers to its parts rather than copying them, and reads span them. Bucket names are global across accounts and each bucket lives in one region; requests through another region are redirected. Objects support ranges, conditional reads and writes, response overrides, user metadata, tags, storage classes, and every checksum the standard library offers, with CRC64NVME added when none is sent, as S3 does. aws-chunked uploads with trailing checksums work. Path-style and virtual-hosted-style (`<bucket>.s3.nexus.localhost`) addressing both work. Single uploads go up to 5 GiB. Still to come: versioning, tagging, ACLs, policies, CORS, lifecycle, encryption settings, notifications, website hosting, Object Lock and presigned URLs |
+| CloudFormation | Not started. Designed in [section 6](#cloudformation), and planned for right after M1 |
 | AWS provider | Verifies SigV4 signatures when `NEXUS_AWS_CREDENTIALS` is set. Otherwise it accepts any credentials, so dummy ones work. S3 bodies are checked against their declared hash as they stream, so large uploads aren't held in memory. Presigned URLs, and signed aws-chunked uploads when signatures are checked, aren't supported yet |
 | Local CA and TLS | Built. `NEXUS_TLS=on` serves cloud APIs over HTTPS and HTTP/2, using a per-install CA limited to local names. It's off by default |
 | Fake second provider (`testcloud`) | Built, and runs through the real server |
@@ -432,6 +433,45 @@ The dashboard shows a "Debugging" badge on the function, with a button to stop.
 
 **Testing:** for each supported runtime, an automated test attaches a real debugger client over that runtime's protocol, sets a breakpoint, invokes the function, then checks that execution stopped there and that a variable can be read. A feature gate requires every runtime profile to declare debug support, or to state why it has none, so a new runtime can't skip the question.
 
+### CloudFormation
+
+CloudFormation is what CDK, SAM and many teams' own templates deploy through, so it decides whether "deploy the real app locally" works. It's a service of its own, built on the others: it never stores resources itself, it calls the emulated services to create them.
+
+```
+  CreateStack / change sets (awsQuery)
+        |
+        v
+  Template engine  -- parse JSON or YAML, apply transforms (SAM), resolve parameters,
+        |             conditions, mappings and intrinsic functions, build the dependency graph
+        v
+  Stack runner     -- a durable state machine on the kernel scheduler; creates, updates and
+        |             deletes resources in dependency order, in parallel where the graph allows,
+        |             and rolls back on failure
+        v
+  Resource handlers, one per type (AWS::S3::Bucket, AWS::SQS::Queue, ...)
+        |             call the emulated service in-process, as the stack's role
+        v
+  S3, SQS, DynamoDB, IAM, Lambda, ...
+```
+
+**How it works**
+
+- **Templates.** JSON and YAML, including the short YAML forms (`!Ref`, `!Sub`, `!GetAtt`). Parameters with their constraints, `Conditions`, `Mappings`, `Outputs` and exports. Intrinsic functions: `Ref`, `Fn::GetAtt`, `Fn::Sub`, `Fn::Join`, `Fn::Split`, `Fn::Select`, `Fn::If` and the other condition functions, `Fn::FindInMap`, `Fn::GetAZs`, `Fn::Base64`, `Fn::Cidr`, `Fn::ImportValue`, and the pseudo parameters (`AWS::Region`, `AWS::AccountId`, `AWS::StackName` and the rest). A template that uses something unsupported is rejected when it's validated, never half-deployed.
+- **Resource handlers.** Each resource type has a handler with create, update, delete and read, and declares which property changes need a replacement, as the CloudFormation resource schemas do. Handlers call services through the same Go interfaces their API uses, so a bucket made by a stack is exactly a bucket made by the SDK. A type without a handler fails validation with a clear "not supported yet" error.
+- **Stack lifecycle.** Stacks, events, change sets, updates with replacement, rollback on failure, `DeletionPolicy` and `UpdateReplacePolicy`, `DependsOn`, stack policies, termination protection, nested stacks, and drift detection by reading each resource back. State lives in SQLite and progress is driven by the scheduler, so a restart resumes a stack mid-deployment instead of leaving it stuck.
+- **Custom resources.** Lambda-backed custom resources are invoked through the emulated Lambda, with the response URL served by NexusStack itself, so CDK's custom resources work.
+- **SAM.** The `AWS::Serverless-2016-10-31` transform expands into plain resources before deployment, as AWS does.
+- **CDK.** `cdk bootstrap` creates its staging bucket, ECR repository, IAM roles and SSM parameter through ordinary handlers. Then `cdk deploy` uploads assets to the emulated S3 and deploys the synthesized template. No CDK-specific code is needed beyond those handlers.
+- **Speed.** Resources become ready as soon as their service says so, which is usually at once, so a stack that takes minutes on AWS deploys in seconds.
+
+**Conformance and testing**
+
+The conformance table covers resource types as well as API operations, with each type's supported properties and gaps. Every handler needs a unit test for create, update with and without replacement, delete and rollback, plus a template in the end-to-end suite deployed through the real AWS CLI. CDK and SAM sample apps run in CI, as section 7 describes.
+
+**Order of work**
+
+The engine starts right after M1, covering the services that already exist: S3, SQS, DynamoDB, IAM and STS. From then on, a service isn't finished until its resource types have handlers, so CloudFormation coverage grows with the services instead of arriving all at once in M3. M3 then completes it with nested stacks, custom resources, SAM and the CDK sample app.
+
 ### Scope recommendation
 
 The blueprint names 14 services in its table, plus 4 pasted into the Cognito row, and says "12" in the licensing section. It also **omits services that most workloads need:**
@@ -449,8 +489,9 @@ Proposed order, with each stage usable on its own:
 |---|---|---|
 | **M0 Kernel** | Ingress, kernel, code generation, CLI, testcloud, CI with all test gates | An SDK call round-trips through a generated service, with the 100% coverage gate active |
 | **M1 Core** | STS, IAM (audit mode), S3, SQS, DynamoDB | Official SDK suites pass; Terraform applies a sample stack |
+| **M1.5 CloudFormation engine** | Templates, intrinsic functions, stacks, change sets, rollback, and resource handlers for the M1 services | The AWS CLI deploys, updates and deletes a template of buckets, queues, tables and roles. Every later service adds its resource types |
 | **M2 Serverless** | Lambda (Node.js 22 and 24, Python, Java, Go, LLRT), SNS, EventBridge, CloudWatch, API Gateway | A sample event-driven app runs unchanged, and every runtime version passes the shared suite |
-| **M3 Application** | Step Functions, Cognito, KMS, Secrets Manager, CloudFormation | CDK deploys the sample app |
+| **M3 Application** | Step Functions, Cognito, KMS, Secrets Manager; CloudFormation nested stacks, custom resources and SAM | CDK and SAM deploy the sample app |
 | **M4 Containers and data** | RDS, ECS, Fargate | A containerized app with a real database runs |
 | **M5 Developer experience** | Live Lambda debugging from VS Code, for Node.js, Python, Java and Go | A breakpoint in each supported runtime stops a real invocation, confirmed by automated tests |
 | **Phase 2** | EKS, VPC, CloudFront, Auto Scaling, Beanstalk | Decide based on user demand |
