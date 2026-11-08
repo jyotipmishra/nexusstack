@@ -63,6 +63,7 @@ fuzz:
 	./scripts/fuzz.sh FuzzHostAllowed ./ingress
 	./scripts/fuzz.sh FuzzParse ./providers/aws/services/iam/policy
 	./scripts/fuzz.sh FuzzParse ./providers/aws/services/dynamodb/expr
+	./scripts/fuzz.sh FuzzParse ./providers/aws/services/dynamodb/partiql
 	./scripts/fuzz.sh FuzzOpenNeverEscapes ./kernel/blob
 
 bench:
@@ -93,7 +94,8 @@ mutation:
 	./scripts/mutation.sh 80 ./providers/aws/services/sts 'api/'
 	./scripts/mutation.sh 80 ./providers/aws/services/iam '(api|policy)/'
 	./scripts/mutation.sh 90 ./providers/aws/services/iam/policy
-	./scripts/mutation.sh 80 ./providers/aws/services/dynamodb '(api|attr|expr)/'
+	./scripts/mutation.sh 80 ./providers/aws/services/dynamodb '(api|attr|expr|partiql)/'
+	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/partiql
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/attr
 	./scripts/mutation.sh 90 ./providers/aws/services/dynamodb/expr
 	./scripts/mutation.sh 80 ./providers/aws/services/dynamodbstreams 'api/'

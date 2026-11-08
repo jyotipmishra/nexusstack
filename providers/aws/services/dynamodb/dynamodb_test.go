@@ -261,7 +261,7 @@ func TestResponsesCarryTheirChecksum(t *testing.T) {
 
 func TestDescriptorDeclaresTheImplementedOperations(t *testing.T) {
 	d := New().Descriptor()
-	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["ExecuteStatement"] != kernel.LevelNone {
+	if d.Name != "dynamodb" || d.Operations["PutItem"] != kernel.LevelPartial || d.Operations["CreateBackup"] != kernel.LevelNone {
 		t.Fatalf("descriptor = %+v", d)
 	}
 }

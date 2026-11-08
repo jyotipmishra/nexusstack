@@ -94,10 +94,20 @@ func (s *Service) TransactWriteItems(ctx context.Context, in *gen.TransactWriteI
 		}
 		actions = append(actions, a)
 	}
+	used, err := s.commit(ctx, in.ClientRequestToken, in.TransactItems, actions)
+	if err != nil {
+		return nil, err
+	}
+	return &gen.TransactWriteItemsOutput{ConsumedCapacity: used.report(in.ReturnConsumedCapacity, true)}, nil
+}
+
+// commit runs write actions as one transaction: every condition is checked before anything
+// is written. A token makes a retry of the same request a no-op.
+func (s *Service) commit(ctx context.Context, token string, request any, actions []*writeAction) (usage, error) {
 	used := usage{}
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if in.ClientRequestToken != "" {
-			repeat, err := s.claimToken(ctx, tx, in.ClientRequestToken, in.TransactItems)
+		if token != "" {
+			repeat, err := s.claimToken(ctx, tx, token, request)
 			if err != nil || repeat {
 				return err
 			}
@@ -124,10 +134,7 @@ func (s *Service) TransactWriteItems(ctx context.Context, in *gen.TransactWriteI
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &gen.TransactWriteItemsOutput{ConsumedCapacity: used.report(in.ReturnConsumedCapacity, true)}, nil
+	return used, err
 }
 
 // checkAll evaluates every condition before anything is written.
@@ -158,10 +165,10 @@ func checkAll(ctx context.Context, tx *sql.Tx, actions []*writeAction) ([]attr.I
 // claimToken records a request token. A token seen in the last 10 minutes with the same
 // request means a retry, which succeeds without writing again; with a different request it's
 // an error.
-func (s *Service) claimToken(ctx context.Context, tx *sql.Tx, token string, items []gen.TransactWriteItem) (bool, error) {
-	raw, _ := json.Marshal(items) // Generated types always encode.
+func (s *Service) claimToken(ctx context.Context, tx *sql.Tx, token string, request any) (bool, error) {
+	raw, _ := json.Marshal(request) // Generated types always encode.
 	sum := sha256.Sum256(raw)
-	request := hex.EncodeToString(sum[:])
+	digest := hex.EncodeToString(sum[:])
 	account, region := scope(ctx)
 	now := s.clock.Now().UnixMilli()
 	if _, err := tx.ExecContext(ctx, `DELETE FROM transaction_tokens WHERE created_at <= ?`, now-tokenLifetime.Milliseconds()); err != nil {
@@ -170,14 +177,14 @@ func (s *Service) claimToken(ctx context.Context, tx *sql.Tx, token string, item
 	var seen string
 	err := tx.QueryRowContext(ctx, `SELECT request FROM transaction_tokens WHERE account = ? AND region = ? AND token = ?`, account, region, token).Scan(&seen)
 	switch {
-	case err == nil && seen == request:
+	case err == nil && seen == digest:
 		return true, nil
 	case err == nil:
 		return false, gen.NewIdempotentParameterMismatchExceptionError("The request uses the same client token as a previous, but non-identical request.")
 	case !errors.Is(err, sql.ErrNoRows):
 		return false, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO transaction_tokens (account, region, token, request, created_at) VALUES (?, ?, ?, ?, ?)`, account, region, token, request, now)
+	_, err = tx.ExecContext(ctx, `INSERT INTO transaction_tokens (account, region, token, request, created_at) VALUES (?, ?, ?, ?, ?)`, account, region, token, digest, now)
 	return false, err
 }
 

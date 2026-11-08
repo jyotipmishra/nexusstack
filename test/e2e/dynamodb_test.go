@@ -426,3 +426,49 @@ func TestSDKDynamoDBTimeToLiveTagsAndLimits(t *testing.T) {
 		t.Fatalf("legacy Query = %+v, %v", q, err)
 	}
 }
+
+func TestSDKDynamoDBPartiQL(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := dynamoClient(nx.Endpoint), context.Background()
+	createOrders(t, c)
+	run := func(stmt string, params ...ddbtypes.AttributeValue) *dynamodb.ExecuteStatementOutput {
+		t.Helper()
+		out, err := c.ExecuteStatement(ctx, &dynamodb.ExecuteStatementInput{Statement: aws.String(stmt), Parameters: params})
+		if err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+		return out
+	}
+	run(`INSERT INTO "orders" VALUE {'customer': 'c1', 'order': 1, 'status': 'open', 'tags': <<'a','b'>>}`)
+	run(`INSERT INTO orders VALUE {'customer': ?, 'order': ?, 'status': 'open'}`, s("c1"), n("2"))
+	_, err := c.ExecuteStatement(ctx, &dynamodb.ExecuteStatementInput{Statement: aws.String(`INSERT INTO orders VALUE {'customer': 'c1', 'order': 1}`)})
+	var dup *ddbtypes.DuplicateItemException
+	if !errors.As(err, &dup) {
+		t.Fatalf("duplicate INSERT: %v", err)
+	}
+	updated := run(`UPDATE orders SET status = 'paid' SET total = 30 WHERE customer = 'c1' AND "order" = 1 RETURNING ALL NEW *`)
+	if len(updated.Items) != 1 || updated.Items[0]["status"].(*ddbtypes.AttributeValueMemberS).Value != "paid" {
+		t.Fatalf("UPDATE = %+v", updated.Items)
+	}
+	got := run(`SELECT "order", status FROM orders WHERE customer = ? AND status = 'open'`, s("c1"))
+	if len(got.Items) != 1 || got.Items[0]["order"].(*ddbtypes.AttributeValueMemberN).Value != "2" || len(got.Items[0]) != 2 {
+		t.Fatalf("SELECT = %+v", got.Items)
+	}
+	run(`DELETE FROM orders WHERE customer = 'c1' AND "order" = 2`)
+
+	batch, err := c.BatchExecuteStatement(ctx, &dynamodb.BatchExecuteStatementInput{Statements: []ddbtypes.BatchStatementRequest{
+		{Statement: aws.String(`SELECT * FROM orders WHERE customer = 'c1' AND "order" = 1`)},
+		{Statement: aws.String(`SELECT * FROM orders WHERE customer = 'c1' AND "order" = 9`)},
+	}})
+	if err != nil || len(batch.Responses) != 2 || batch.Responses[0].Item == nil || batch.Responses[1].Item != nil {
+		t.Fatalf("BatchExecuteStatement = %+v, %v", batch, err)
+	}
+	_, err = c.ExecuteTransaction(ctx, &dynamodb.ExecuteTransactionInput{TransactStatements: []ddbtypes.ParameterizedStatement{
+		{Statement: aws.String(`INSERT INTO orders VALUE {'customer': 'c2', 'order': 1}`)},
+		{Statement: aws.String(`UPDATE orders SET status = 'x' WHERE customer = 'c9' AND "order" = 1`)},
+	}})
+	var cancelled *ddbtypes.TransactionCanceledException
+	if !errors.As(err, &cancelled) || len(cancelled.CancellationReasons) != 2 || *cancelled.CancellationReasons[1].Code != "ConditionalCheckFailed" {
+		t.Fatalf("ExecuteTransaction = %v", err)
+	}
+}

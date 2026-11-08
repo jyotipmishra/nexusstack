@@ -1,5 +1,15 @@
 {
   "operations": {
+    "BatchExecuteStatement": {
+      "level": "partial",
+      "gaps": "Reads must name a whole item. Statements run one after another rather than in parallel.",
+      "sdkTests": [
+        "TestSDKDynamoDBPartiQL"
+      ],
+      "errorTests": [
+        "TestBatchExecuteStatement"
+      ]
+    },
     "BatchGetItem": {
       "level": "partial",
       "gaps": "UnprocessedKeys is always empty, because the 16 MB response limit isn't applied.",
@@ -88,6 +98,26 @@
       ],
       "errorTests": [
         "TestDescribeAndValidateTimeToLive"
+      ]
+    },
+    "ExecuteStatement": {
+      "level": "partial",
+      "gaps": "Supports SELECT, INSERT, UPDATE and DELETE with parameters. A SELECT reads one partition when its WHERE names the partition key and scans otherwise; it doesn't yet use a sort key condition to narrow the read. ORDER BY, EXISTS and functions beyond begins_with, contains, attribute_type and size aren't supported.",
+      "sdkTests": [
+        "TestSDKDynamoDBPartiQL"
+      ],
+      "errorTests": [
+        "TestPartiQLSelectValidation"
+      ]
+    },
+    "ExecuteTransaction": {
+      "level": "partial",
+      "gaps": "Reads must name a whole item. The 4 MB size limit isn't applied.",
+      "sdkTests": [
+        "TestSDKDynamoDBPartiQL"
+      ],
+      "errorTests": [
+        "TestExecuteTransaction"
       ]
     },
     "GetItem": {
