@@ -56,6 +56,9 @@ func TestHostAllowed(t *testing.T) {
 	for host, want := range map[string]bool{
 		"localhost":                    true,
 		"localhost:4750":               true,
+		"localhost:.evil":              false,
+		"localhost:":                   false,
+		"localhost:99999":              false,
 		"LOCALHOST:4750":               true,
 		"127.0.0.1:4750":               true,
 		"[::1]:4750":                   true,

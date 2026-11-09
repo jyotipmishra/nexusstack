@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"github.com/jyotipmishra/nexusstack/kernel"
@@ -17,7 +18,11 @@ import (
 // other names blocks DNS rebinding, where a malicious site points its own name at
 // 127.0.0.1 to reach local services from a developer's browser.
 func HostAllowed(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		// A port must be a number. Anything else isn't a host a client could have used.
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
 		host = h
 	}
 	host = strings.ToLower(strings.Trim(host, "[]"))
