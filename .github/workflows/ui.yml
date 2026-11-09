@@ -19,8 +19,9 @@ on:
       - "admin/**"
       - "ingress/**"
       - "providers/aws/aws.go" # Registers services, which the dashboard lists.
-  schedule:
-    - cron: "30 3 * * *" # Nightly, to catch new advisories in dependencies.
+  # Paused with CI's nightly run to save Actions minutes. Run it by hand with "Run workflow".
+  # schedule:
+  #   - cron: "30 3 * * *" # Nightly, to catch new advisories in dependencies.
   workflow_dispatch:
 
 permissions:

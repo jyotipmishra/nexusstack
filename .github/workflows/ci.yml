@@ -5,8 +5,10 @@ on:
   merge_group:
   push:
     branches: [main]
-  schedule:
-    - cron: "0 3 * * *" # Nightly: longer fuzzing, and catches problems from new dependencies.
+  # The nightly run is paused to save Actions minutes while changes are checked locally with
+  # make ci first. Run it by hand with "Run workflow" until it's turned back on.
+  # schedule:
+  #   - cron: "0 3 * * *" # Nightly: longer fuzzing, and catches problems from new dependencies.
   workflow_dispatch:
   workflow_call: # The release workflow runs this whole pipeline first.
 
