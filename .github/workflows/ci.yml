@@ -168,7 +168,9 @@ jobs:
       - name: Feed parsers random input and check nothing crashes
         run: make fuzz GROUP=${{ matrix.group }}
         env:
-          FUZZTIME: ${{ github.event_name == 'schedule' && '10m' || '20s' }}
+          # Each target runs this long, one after another. The core group has 7 targets,
+          # so the nightly time per target must keep the job inside its 45 minutes.
+          FUZZTIME: ${{ github.event_name == 'schedule' && '4m' || '20s' }}
 
   perf:
     name: Speed (performance floors)
