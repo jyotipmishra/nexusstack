@@ -139,6 +139,7 @@ type Service struct {
 	clock  clock.Clock
 	blobs  *blob.Store
 	router *restxml.Router
+	ops    map[string]restxml.Operation
 }
 
 // New returns an S3 service, ready to be started.
@@ -165,7 +166,8 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	if err := store.Migrate(ctx, db, migrations); err != nil {
 		return err
 	}
-	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, gen.Operations(s))
+	s.ops = gen.Operations(s)
+	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, s.ops)
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)
 	return store.InTx(ctx, db, func(tx *sql.Tx) error {
@@ -209,7 +211,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if q := r.URL.Query(); q.Get("x-id") == "" {
-		if id := impliedID(r, q); id != "" {
+		// A subresource such as ?tagging names a more specific operation than the one
+		// implied, so the implied one only applies where it's as specific as the best match.
+		best, _, _ := s.router.Match(r)
+		if id := impliedID(r, q); id != "" && len(s.ops[id].Query) >= len(s.ops[best].Query) {
 			q.Set("x-id", id)
 			r.URL.RawQuery = q.Encode()
 		}

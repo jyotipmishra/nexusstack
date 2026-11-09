@@ -348,3 +348,59 @@ func TestSDKS3Versioning(t *testing.T) {
 		t.Fatalf("%+v %v", head, err)
 	}
 }
+
+func TestSDKS3Tagging(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("tagged")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.GetBucketTagging(ctx, &s3.GetBucketTaggingInput{Bucket: aws.String("tagged")})
+	wantAPICode(t, err, "NoSuchTagSet")
+	// The SDK adds the checksum header these operations require.
+	if _, err := c.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{Bucket: aws.String("tagged"), Tagging: &s3types.Tagging{TagSet: []s3types.Tag{
+		{Key: aws.String("team"), Value: aws.String("data")},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	bucketTags, err := c.GetBucketTagging(ctx, &s3.GetBucketTaggingInput{Bucket: aws.String("tagged")})
+	if err != nil || len(bucketTags.TagSet) != 1 || aws.ToString(bucketTags.TagSet[0].Value) != "data" {
+		t.Fatalf("%+v %v", bucketTags, err)
+	}
+	if _, err := c.DeleteBucketTagging(ctx, &s3.DeleteBucketTaggingInput{Bucket: aws.String("tagged")}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("tagged"), Key: aws.String("k"), Body: strings.NewReader("x"),
+		Tagging: aws.String("color=red&size=s")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("k"), Tagging: &s3types.Tagging{TagSet: []s3types.Tag{
+		{Key: aws.String("color"), Value: aws.String("blue")},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	objectTags, err := c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("k")})
+	if err != nil || len(objectTags.TagSet) != 1 || aws.ToString(objectTags.TagSet[0].Value) != "blue" {
+		t.Fatalf("%+v %v", objectTags, err)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("tagged"), Key: aws.String("k")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The object is unchanged, so reading it doesn't hit the tagging route by mistake.
+	got, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("tagged"), Key: aws.String("k")})
+	if err != nil || aws.ToInt32(got.TagCount) != 1 || aws.ToString(got.ETag) != aws.ToString(head.ETag) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := c.DeleteObjectTagging(ctx, &s3.DeleteObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("k")}); err != nil {
+		t.Fatal(err)
+	}
+	objectTags, err = c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("k")})
+	if err != nil || len(objectTags.TagSet) != 0 {
+		t.Fatalf("%+v %v", objectTags, err)
+	}
+	_, err = c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("missing")})
+	wantAPICode(t, err, "NoSuchKey")
+}

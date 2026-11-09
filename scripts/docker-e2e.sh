@@ -108,6 +108,16 @@ check "copy-object" aws s3api copy-object --bucket photos --key copy.txt --copy-
 check "get-object range" aws s3api get-object --bucket photos --key cat.txt --range bytes=1-2 "$work/range.txt"
 [ "$(cat "$work/range.txt")" = "eo" ] || { echo "FAIL  range contents: $(cat "$work/range.txt")" >&2; exit 1; }
 
+check "put-bucket-tagging" aws s3api put-bucket-tagging --bucket photos --tagging 'TagSet=[{Key=team,Value=media}]'
+check "get-bucket-tagging" aws s3api get-bucket-tagging --bucket photos
+expect "bucket tag" '.TagSet == [{"Key":"team","Value":"media"}]'
+check "put-object-tagging" aws s3api put-object-tagging --bucket photos --key cat.txt --tagging 'TagSet=[{Key=animal,Value=cat}]'
+check "get-object-tagging" aws s3api get-object-tagging --bucket photos --key cat.txt
+expect "object tag" '.TagSet == [{"Key":"animal","Value":"cat"}]'
+check "delete-object-tagging" aws s3api delete-object-tagging --bucket photos --key cat.txt
+check "get-object-tagging after delete" aws s3api get-object-tagging --bucket photos --key cat.txt
+expect "no object tags" '(.TagSet // []) == []'
+
 check "put-bucket-versioning" aws s3api put-bucket-versioning --bucket photos --versioning-configuration Status=Enabled
 check "put version 1" aws s3api put-object --bucket photos --key notes.txt --body "$work/cat.txt"
 first=$(printf '%s' "$out" | jq -r .VersionId)
@@ -128,6 +138,8 @@ check "item survives" aws dynamodb get-item --table-name orders --key '{"custome
 expect "item" '.Item.total.N == "50"'
 check "queue survives" aws sqs get-queue-url --queue-name orders
 check "role survives" aws iam get-role --role-name app
+check "bucket tags survive" aws s3api get-bucket-tagging --bucket photos
+expect "bucket tag" '.TagSet[0].Value == "media"'
 
 echo "Clean up"
 check "rm recursive" aws s3 rm s3://photos --recursive

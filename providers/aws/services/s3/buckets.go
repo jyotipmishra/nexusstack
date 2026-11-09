@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -95,6 +94,8 @@ func checkTags(tags []gen.Tag) error {
 			return invalid("The TagKey you have provided is invalid")
 		case len(t.Value) > maxTagValueLength:
 			return invalid("The TagValue you have provided is invalid")
+		case strings.HasPrefix(t.Key, "aws:"):
+			return invalid("System tags cannot be added/updated by requester")
 		case seen[t.Key]:
 			return invalid("Cannot provide multiple Tags with the same key")
 		}
@@ -156,14 +157,13 @@ func (s *Service) CreateBucket(ctx context.Context, in *gen.CreateBucketRequest)
 	if in.CreateBucketConfiguration != nil {
 		tags = in.CreateBucketConfiguration.Tags
 	}
-	tagsJSON, _ := json.Marshal(tags) // Tags hold only strings.
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		var owner, existingRegion string
 		err := tx.QueryRowContext(ctx, `SELECT account, region FROM buckets WHERE name = ?`, in.Bucket).Scan(&owner, &existingRegion)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			_, err = tx.ExecContext(ctx, `INSERT INTO buckets (name, account, region, location, created, ownership, acl, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				in.Bucket, account, target, location, s.nowMillis(), ownership, acl, string(tagsJSON))
+				in.Bucket, account, target, location, s.nowMillis(), ownership, acl, tagsJSON(tags))
 			return err
 		case err != nil:
 			return err

@@ -272,11 +272,7 @@ func parseTagging(text string) ([]gen.Tag, error) {
 		}
 		tags = append(tags, gen.Tag{Key: key, Value: list[0]})
 	}
-	slices.SortFunc(tags, func(a, b gen.Tag) int { return strings.Compare(a.Key, b.Key) })
-	if len(tags) > maxObjectTags {
-		return nil, s3Error("BadRequest", http.StatusBadRequest, "Object tags cannot be greater than 10")
-	}
-	return tags, checkTags(tags)
+	return tags, checkObjectTags(tags)
 }
 
 // settingsOf turns validated write options into an object's settings.
@@ -876,13 +872,8 @@ func (s *Service) DeleteObjects(ctx context.Context, in *gen.DeleteObjectsReques
 	if len(in.Delete.Objects) == 0 || len(in.Delete.Objects) > maxDeleteObjects {
 		return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
 	}
-	headers := requestHeaders(ctx)
-	hasChecksum := headers.Get("Content-MD5") != "" || in.ChecksumAlgorithm != ""
-	for name := range headers {
-		hasChecksum = hasChecksum || strings.HasPrefix(strings.ToLower(name), "x-amz-checksum-")
-	}
-	if !hasChecksum {
-		return nil, invalidRequest("Missing required header for this request: Content-MD5")
+	if err := requireChecksum(ctx, in.ChecksumAlgorithm); err != nil {
+		return nil, err
 	}
 	out := &gen.DeleteObjectsOutput{}
 	quiet := in.Delete.Quiet != nil && *in.Delete.Quiet

@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"context"
 	"crypto/md5"  //nolint:gosec // S3's API specifies MD5 for Content-MD5 and ETags.
 	"crypto/sha1" //nolint:gosec // S3's API offers SHA-1 as a checksum.
 	"crypto/sha256"
@@ -112,4 +113,18 @@ func checkContentMD5(header string) (string, error) {
 		return "", s3Error("InvalidDigest", http.StatusBadRequest, "The Content-MD5 you specified was invalid.")
 	}
 	return header, nil
+}
+
+// requireChecksum fails a request that S3 requires to carry an integrity check: Content-MD5
+// or a checksum header.
+func requireChecksum(ctx context.Context, algorithm string) error {
+	headers := requestHeaders(ctx)
+	ok := headers.Get("Content-MD5") != "" || algorithm != ""
+	for name := range headers {
+		ok = ok || strings.HasPrefix(strings.ToLower(name), "x-amz-checksum-")
+	}
+	if !ok {
+		return invalidRequest("Missing required header for this request: Content-MD5")
+	}
+	return nil
 }

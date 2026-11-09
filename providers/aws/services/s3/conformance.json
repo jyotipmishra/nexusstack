@@ -61,6 +61,16 @@
         "TestBucketNotEmpty"
       ]
     },
+    "DeleteBucketTagging": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestBucketTaggingErrors"
+      ]
+    },
     "DeleteObject": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -69,6 +79,16 @@
       ],
       "errorTests": [
         "TestDeleteObject"
+      ]
+    },
+    "DeleteObjectTagging": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestObjectTaggingErrors"
       ]
     },
     "DeleteObjects": {
@@ -91,6 +111,16 @@
         "TestBucketAccess"
       ]
     },
+    "GetBucketTagging": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestBucketTaggingErrors"
+      ]
+    },
     "GetBucketVersioning": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -110,6 +140,16 @@
       "errorTests": [
         "TestReadErrors",
         "TestRanges"
+      ]
+    },
+    "GetObjectTagging": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestObjectTaggingErrors"
       ]
     },
     "HeadBucket": {
@@ -193,6 +233,16 @@
         "TestListParts"
       ]
     },
+    "PutBucketTagging": {
+      "level": "partial",
+      "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestBucketTaggingErrors"
+      ]
+    },
     "PutBucketVersioning": {
       "level": "partial",
       "gaps": "MFA delete isn't supported. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -213,6 +263,16 @@
         "TestPutObjectValidation",
         "TestPutObjectChecksums",
         "TestChunkedUploads"
+      ]
+    },
+    "PutObjectTagging": {
+      "level": "partial",
+      "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Tagging"
+      ],
+      "errorTests": [
+        "TestObjectTaggingErrors"
       ]
     },
     "UploadPart": {
