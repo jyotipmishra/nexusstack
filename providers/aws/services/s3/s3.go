@@ -175,6 +175,14 @@ CREATE TABLE object_restores (
 	expiry INTEGER NOT NULL,
 	PRIMARY KEY (bucket, key, version)
 ) WITHOUT ROWID;
+`, `
+CREATE TABLE bucket_configs (
+	bucket TEXT NOT NULL,
+	kind TEXT NOT NULL,
+	id TEXT NOT NULL,
+	config TEXT NOT NULL,
+	PRIMARY KEY (bucket, kind, id)
+) WITHOUT ROWID;
 `}
 
 //go:embed conformance.json

@@ -225,6 +225,10 @@ check "restore-object" aws s3api restore-object --bucket photos --key archive/20
 check "head shows the restore" aws s3api head-object --bucket photos --key archive/2019.txt
 expect "restore under way" '.Restore == "ongoing-request=\"true\""'
 
+check "put-bucket-metrics-configuration" aws s3api put-bucket-metrics-configuration --bucket photos --id all --metrics-configuration '{"Id":"all"}'
+check "list-bucket-metrics-configurations" aws s3api list-bucket-metrics-configurations --bucket photos
+expect "metrics configuration" '.MetricsConfigurationList[0].Id == "all"'
+
 echo "S3 Object Lock"
 check "create-bucket with Object Lock" aws s3api create-bucket --bucket vault --object-lock-enabled-for-bucket
 check "put object under legal hold" aws s3api put-object --bucket vault --key record.txt --body "$work/cat.txt" --object-lock-legal-hold-status ON

@@ -938,3 +938,90 @@ func TestSDKS3ObjectAttributesAndRestore(t *testing.T) {
 	_, err = c.RestoreObject(ctx, &s3.RestoreObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar"), RestoreRequest: &s3types.RestoreRequest{Days: aws.Int32(1)}})
 	wantAPICode(t, err, "RestoreAlreadyInProgress")
 }
+
+func TestSDKS3BucketConfigurations(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	b := aws.String("insights")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: b}); err != nil {
+		t.Fatal(err)
+	}
+	id := aws.String("weekly")
+	steps := []func() error{
+		func() error {
+			_, err := c.PutBucketAnalyticsConfiguration(ctx, &s3.PutBucketAnalyticsConfigurationInput{Bucket: b, Id: id, AnalyticsConfiguration: &s3types.AnalyticsConfiguration{
+				Id: id, StorageClassAnalysis: &s3types.StorageClassAnalysis{}}})
+			return err
+		},
+		func() error {
+			_, err := c.PutBucketInventoryConfiguration(ctx, &s3.PutBucketInventoryConfigurationInput{Bucket: b, Id: id, InventoryConfiguration: &s3types.InventoryConfiguration{
+				Id: id, IsEnabled: aws.Bool(true), IncludedObjectVersions: s3types.InventoryIncludedObjectVersionsCurrent,
+				Schedule:    &s3types.InventorySchedule{Frequency: s3types.InventoryFrequencyWeekly},
+				Destination: &s3types.InventoryDestination{S3BucketDestination: &s3types.InventoryS3BucketDestination{Bucket: aws.String("arn:aws:s3:::insights"), Format: s3types.InventoryFormatCsv}},
+			}})
+			return err
+		},
+		func() error {
+			_, err := c.PutBucketMetricsConfiguration(ctx, &s3.PutBucketMetricsConfigurationInput{Bucket: b, Id: id, MetricsConfiguration: &s3types.MetricsConfiguration{Id: id}})
+			return err
+		},
+		func() error {
+			_, err := c.PutBucketIntelligentTieringConfiguration(ctx, &s3.PutBucketIntelligentTieringConfigurationInput{Bucket: b, Id: id,
+				IntelligentTieringConfiguration: &s3types.IntelligentTieringConfiguration{Id: id, Status: s3types.IntelligentTieringStatusEnabled,
+					Tierings: []s3types.Tiering{{AccessTier: s3types.IntelligentTieringAccessTierArchiveAccess, Days: aws.Int32(90)}}}})
+			return err
+		},
+	}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	analytics, err := c.GetBucketAnalyticsConfiguration(ctx, &s3.GetBucketAnalyticsConfigurationInput{Bucket: b, Id: id})
+	if err != nil || aws.ToString(analytics.AnalyticsConfiguration.Id) != "weekly" {
+		t.Fatalf("%+v %v", analytics, err)
+	}
+	inventory, err := c.GetBucketInventoryConfiguration(ctx, &s3.GetBucketInventoryConfigurationInput{Bucket: b, Id: id})
+	if err != nil || inventory.InventoryConfiguration.Schedule.Frequency != s3types.InventoryFrequencyWeekly {
+		t.Fatalf("%+v %v", inventory, err)
+	}
+	metrics, err := c.GetBucketMetricsConfiguration(ctx, &s3.GetBucketMetricsConfigurationInput{Bucket: b, Id: id})
+	if err != nil || aws.ToString(metrics.MetricsConfiguration.Id) != "weekly" {
+		t.Fatalf("%+v %v", metrics, err)
+	}
+	tiering, err := c.GetBucketIntelligentTieringConfiguration(ctx, &s3.GetBucketIntelligentTieringConfigurationInput{Bucket: b, Id: id})
+	if err != nil || aws.ToInt32(tiering.IntelligentTieringConfiguration.Tierings[0].Days) != 90 {
+		t.Fatalf("%+v %v", tiering, err)
+	}
+	la, err := c.ListBucketAnalyticsConfigurations(ctx, &s3.ListBucketAnalyticsConfigurationsInput{Bucket: b})
+	if err != nil || len(la.AnalyticsConfigurationList) != 1 {
+		t.Fatalf("%+v %v", la, err)
+	}
+	li, err := c.ListBucketInventoryConfigurations(ctx, &s3.ListBucketInventoryConfigurationsInput{Bucket: b})
+	if err != nil || len(li.InventoryConfigurationList) != 1 {
+		t.Fatalf("%+v %v", li, err)
+	}
+	lm, err := c.ListBucketMetricsConfigurations(ctx, &s3.ListBucketMetricsConfigurationsInput{Bucket: b})
+	if err != nil || len(lm.MetricsConfigurationList) != 1 {
+		t.Fatalf("%+v %v", lm, err)
+	}
+	lt, err := c.ListBucketIntelligentTieringConfigurations(ctx, &s3.ListBucketIntelligentTieringConfigurationsInput{Bucket: b})
+	if err != nil || len(lt.IntelligentTieringConfigurationList) != 1 {
+		t.Fatalf("%+v %v", lt, err)
+	}
+	if _, err := c.DeleteBucketAnalyticsConfiguration(ctx, &s3.DeleteBucketAnalyticsConfigurationInput{Bucket: b, Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteBucketInventoryConfiguration(ctx, &s3.DeleteBucketInventoryConfigurationInput{Bucket: b, Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteBucketMetricsConfiguration(ctx, &s3.DeleteBucketMetricsConfigurationInput{Bucket: b, Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteBucketIntelligentTieringConfiguration(ctx, &s3.DeleteBucketIntelligentTieringConfigurationInput{Bucket: b, Id: id}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetBucketMetricsConfiguration(ctx, &s3.GetBucketMetricsConfigurationInput{Bucket: b, Id: id})
+	wantAPICode(t, err, "NoSuchConfiguration")
+}

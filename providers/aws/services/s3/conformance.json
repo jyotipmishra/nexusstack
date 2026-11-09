@@ -61,6 +61,16 @@
         "TestBucketNotEmpty"
       ]
     },
+    "DeleteBucketAnalyticsConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "DeleteBucketCors": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -81,6 +91,26 @@
         "TestBucketEncryptionErrors"
       ]
     },
+    "DeleteBucketIntelligentTieringConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "DeleteBucketInventoryConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "DeleteBucketLifecycle": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -89,6 +119,16 @@
       ],
       "errorTests": [
         "TestBucketLifecycleErrors"
+      ]
+    },
+    "DeleteBucketMetricsConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
       ]
     },
     "DeleteBucketOwnershipControls": {
@@ -201,6 +241,16 @@
         "TestAclErrors"
       ]
     },
+    "GetBucketAnalyticsConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "GetBucketCors": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -219,6 +269,26 @@
       ],
       "errorTests": [
         "TestBucketEncryptionErrors"
+      ]
+    },
+    "GetBucketIntelligentTieringConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "GetBucketInventoryConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
       ]
     },
     "GetBucketLifecycleConfiguration": {
@@ -249,6 +319,16 @@
       ],
       "errorTests": [
         "TestBucketLoggingErrors"
+      ]
+    },
+    "GetBucketMetricsConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
       ]
     },
     "GetBucketNotificationConfiguration": {
@@ -443,6 +523,46 @@
         "TestReadConditions"
       ]
     },
+    "ListBucketAnalyticsConfigurations": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "ListBucketIntelligentTieringConfigurations": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "ListBucketInventoryConfigurations": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "ListBucketMetricsConfigurations": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "ListBuckets": {
       "level": "partial",
       "gaps": "Not yet compared with real AWS.",
@@ -523,6 +643,16 @@
         "TestAclErrors"
       ]
     },
+    "PutBucketAnalyticsConfiguration": {
+      "level": "partial",
+      "gaps": "The configuration is validated and kept, but no storage class analysis runs and nothing is exported. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "PutBucketCors": {
       "level": "partial",
       "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -543,6 +673,26 @@
         "TestBucketEncryptionErrors"
       ]
     },
+    "PutBucketIntelligentTieringConfiguration": {
+      "level": "partial",
+      "gaps": "The configuration is validated and kept, but objects don't move to the archive tiers yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
+    "PutBucketInventoryConfiguration": {
+      "level": "partial",
+      "gaps": "The configuration is validated and kept, but no inventory reports are delivered yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
+      ]
+    },
     "PutBucketLifecycleConfiguration": {
       "level": "partial",
       "gaps": "Rules run once a day at midnight UTC, as on S3: expiration, delete marker cleanup, noncurrent version expiration, transitions and aborting incomplete uploads all apply. A transition changes only the storage class, and the minimum object size for transitions isn't applied. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -561,6 +711,16 @@
       ],
       "errorTests": [
         "TestBucketLoggingErrors"
+      ]
+    },
+    "PutBucketMetricsConfiguration": {
+      "level": "partial",
+      "gaps": "The configuration is validated and kept, but no request metrics are published, because there's no CloudWatch. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfigurations"
+      ],
+      "errorTests": [
+        "TestBucketConfigurationMissingBucket"
       ]
     },
     "PutBucketNotificationConfiguration": {

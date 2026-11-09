@@ -215,6 +215,9 @@ func (s *Service) DeleteBucket(ctx context.Context, in *gen.DeleteBucketRequest)
 		if err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM bucket_configs WHERE bucket = ?`, in.Bucket); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM uploads WHERE bucket = ?`, in.Bucket); err != nil {
 			return err
 		}
