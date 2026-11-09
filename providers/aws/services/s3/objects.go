@@ -80,6 +80,8 @@ type object struct {
 	lock objectLock
 	// replication is the version's replication status, kept apart like its lock.
 	replication string
+	// restore is the version's restored copy, if it's archived and being restored.
+	restore objectRestore
 }
 
 // part is one part of a multipart object or upload, stored as its own blob.
@@ -693,7 +695,7 @@ func (s *Service) readObject(ctx context.Context, bucketName, key, version, expe
 	if err := c.check(o); err != nil {
 		return o, byteRange{}, err
 	}
-	if err := firstError(loadParts(ctx, s.db, &o), loadLock(ctx, s.db, &o), loadReplication(ctx, s.db, &o)); err != nil {
+	if err := firstError(loadParts(ctx, s.db, &o), loadLock(ctx, s.db, &o), loadReplication(ctx, s.db, &o), loadRestore(ctx, s.db, &o)); err != nil {
 		return o, byteRange{}, err
 	}
 	r, err := chooseRange(o, rangeHeader, part)
@@ -735,7 +737,7 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 	if err != nil {
 		return nil, err
 	}
-	if slices.Contains(archived, o.storageClass) {
+	if o.frozen(s.clock.Now()) {
 		return nil, gen.NewInvalidObjectStateError("The operation is not valid for the object's storage class")
 	}
 	body, err := s.open(o, r)
@@ -755,7 +757,7 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
-	out.ReplicationStatus = o.replication
+	out.ReplicationStatus, out.Restore = o.replication, o.restore.header()
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -787,7 +789,7 @@ func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*g
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
-	out.ReplicationStatus = o.replication
+	out.ReplicationStatus, out.Restore = o.replication, o.restore.header()
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -1017,7 +1019,7 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	switch {
 	case err != nil:
 		return nil, err
-	case slices.Contains(archived, src.storageClass):
+	case src.frozen(s.clock.Now()):
 		return nil, gen.NewInvalidObjectStateError("Operation is not valid for the source object's storage class")
 	case src.size > maxCopySize:
 		return nil, invalidRequest("The specified copy source is larger than the maximum allowable size for a copy source: 5368709120")
@@ -1053,6 +1055,9 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 // marker is a bad request, not a method error as it is for a read.
 func copySource(ctx context.Context, q querier, b bucket, key, version string) (object, error) {
 	src, err := readVersion(ctx, q, b, key, version)
+	if err == nil {
+		err = loadRestore(ctx, q, &src)
+	}
 	var e *awserr.Error
 	if errors.As(err, &e) && e.Code() == "MethodNotAllowed" {
 		return src, invalidRequest("The source of a copy request may not specifically refer to a delete marker by version id.")

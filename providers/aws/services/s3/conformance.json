@@ -362,6 +362,16 @@
         "TestAclErrors"
       ]
     },
+    "GetObjectAttributes": {
+      "level": "partial",
+      "gaps": "Customer-provided keys aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectAttributesAndRestore"
+      ],
+      "errorTests": [
+        "TestGetObjectAttributesErrors"
+      ]
+    },
     "GetObjectLegalHold": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -703,6 +713,16 @@
       ],
       "errorTests": [
         "TestPublicAccessBlockErrors"
+      ]
+    },
+    "RestoreObject": {
+      "level": "partial",
+      "gaps": "Restores take each tier's least time on AWS: Expedited 1 minute, Standard 3 hours (12 for DEEP_ARCHIVE) and Bulk 5 hours (48 for DEEP_ARCHIVE). Restores that run S3 Select aren't supported. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectAttributesAndRestore"
+      ],
+      "errorTests": [
+        "TestRestoreObjectErrors"
       ]
     },
     "UploadPart": {

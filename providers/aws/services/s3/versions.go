@@ -140,6 +140,9 @@ func removeVersion(ctx context.Context, tx *sql.Tx, bucket, key, version string)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM object_replication WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM object_restores WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
+		return err
+	}
 	return deleteParts(ctx, tx, bucket, key, version)
 }
 

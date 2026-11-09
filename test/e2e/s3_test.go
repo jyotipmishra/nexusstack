@@ -907,3 +907,34 @@ func TestSDKS3Replication(t *testing.T) {
 	_, err = c.GetBucketReplication(ctx, &s3.GetBucketReplicationInput{Bucket: aws.String("primary")})
 	wantAPICode(t, err, "ReplicationConfigurationNotFoundError")
 }
+
+func TestSDKS3ObjectAttributesAndRestore(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("archive")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar"), Body: strings.NewReader("old data"),
+		StorageClass: s3types.StorageClassGlacier}); err != nil {
+		t.Fatal(err)
+	}
+	attrs, err := c.GetObjectAttributes(ctx, &s3.GetObjectAttributesInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar"),
+		ObjectAttributes: []s3types.ObjectAttributes{s3types.ObjectAttributesObjectSize, s3types.ObjectAttributesStorageClass, s3types.ObjectAttributesEtag}})
+	if err != nil || aws.ToInt64(attrs.ObjectSize) != 8 || attrs.StorageClass != s3types.StorageClassGlacier || aws.ToString(attrs.ETag) == "" {
+		t.Fatalf("%+v %v", attrs, err)
+	}
+	_, err = c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar")})
+	wantAPICode(t, err, "InvalidObjectState")
+	// A restore starts, and finishes later, as on AWS.
+	if _, err := c.RestoreObject(ctx, &s3.RestoreObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar"), RestoreRequest: &s3types.RestoreRequest{
+		Days: aws.Int32(1), GlacierJobParameters: &s3types.GlacierJobParameters{Tier: s3types.TierExpedited}}}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar")})
+	if err != nil || aws.ToString(head.Restore) != `ongoing-request="true"` {
+		t.Fatalf("%+v %v", head, err)
+	}
+	_, err = c.RestoreObject(ctx, &s3.RestoreObjectInput{Bucket: aws.String("archive"), Key: aws.String("2019.tar"), RestoreRequest: &s3types.RestoreRequest{Days: aws.Int32(1)}})
+	wantAPICode(t, err, "RestoreAlreadyInProgress")
+}

@@ -165,6 +165,16 @@ CREATE TABLE object_replication (
 	status TEXT NOT NULL,
 	PRIMARY KEY (bucket, key, version)
 ) WITHOUT ROWID;
+`, `
+CREATE TABLE object_restores (
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL,
+	ongoing INTEGER NOT NULL,
+	days INTEGER NOT NULL,
+	expiry INTEGER NOT NULL,
+	PRIMARY KEY (bucket, key, version)
+) WITHOUT ROWID;
 `}
 
 //go:embed conformance.json
@@ -219,6 +229,8 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)
 	k.Scheduler.Handle(lifecycleTimerKind, s.runLifecycle)
+	k.Scheduler.Handle(restoreTimerKind, s.finishRestore)
+	k.Scheduler.Handle(expireTimerKind, s.expireRestore)
 	return store.InTx(ctx, db, func(tx *sql.Tx) error {
 		return errors.Join(scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: gcTimerKind, Key: "all", At: k.Clock.Now().Add(gcEvery), Every: gcEvery}),
 			scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: lifecycleTimerKind, Key: "all", At: nextMidnight(k.Clock.Now().Add(time.Nanosecond)), Every: day}))
@@ -275,14 +287,15 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Handlers see only modeled members, so the headers that describe how the body is
 	// encoded, such as x-amz-decoded-content-length, travel in the context.
-	r = r.WithContext(context.WithValue(r.Context(), headersKey{}, r.Header))
+	status := new(int)
+	r = r.WithContext(context.WithValue(context.WithValue(r.Context(), headersKey{}, r.Header), statusKey{}, status))
 	bucket, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	if r.Method == http.MethodOptions {
 		s.preflight(w, r, bucket)
 		return
 	}
 	s.addCORSHeaders(w, r, bucket)
-	s.router.ServeHTTP(&partialWriter{ResponseWriter: w}, r)
+	s.router.ServeHTTP(&partialWriter{ResponseWriter: w, status: status}, r)
 }
 
 type headersKey struct{}
@@ -341,11 +354,15 @@ func impliedID(r *http.Request, q url.Values) string {
 // ranged read has. The protocol layer knows a single success status per operation.
 type partialWriter struct {
 	http.ResponseWriter
+	status *int // A success status the operation asked for instead of its usual one.
 }
 
 func (p *partialWriter) WriteHeader(status int) {
-	if status == http.StatusOK && p.Header().Get("Content-Range") != "" {
+	switch {
+	case status == http.StatusOK && p.Header().Get("Content-Range") != "":
 		status = http.StatusPartialContent
+	case status == http.StatusOK && *p.status != 0:
+		status = *p.status
 	}
 	p.ResponseWriter.WriteHeader(status)
 }

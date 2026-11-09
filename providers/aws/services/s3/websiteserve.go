@@ -81,6 +81,9 @@ func (s *Service) publiclyReadable(ctx context.Context, b bucket, o object) (boo
 // websiteObject reads an object for a website visitor.
 func (s *Service) websiteObject(ctx context.Context, b bucket, key string) (object, *websiteErr) {
 	o, err := readVersion(ctx, s.db, b, key, "")
+	if err == nil {
+		err = loadRestore(ctx, s.db, &o)
+	}
 	if err != nil {
 		return o, asWebsiteErr(err, key)
 	}
@@ -90,7 +93,7 @@ func (s *Service) websiteObject(ctx context.Context, b bucket, key string) (obje
 		return o, asWebsiteErr(err, key)
 	case !public:
 		return o, &websiteErr{http.StatusForbidden, "AccessDenied", "Access Denied", nil}
-	case slices.Contains(archived, o.storageClass):
+	case o.frozen(s.clock.Now()):
 		return o, &websiteErr{http.StatusForbidden, "InvalidObjectState", "The operation is not valid for the object's storage class", nil}
 	}
 	if err := loadParts(ctx, s.db, &o); err != nil {

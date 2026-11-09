@@ -235,7 +235,7 @@ func (s *Service) UploadPartCopy(ctx context.Context, in *gen.UploadPartCopyRequ
 	switch {
 	case err != nil:
 		return nil, err
-	case slices.Contains(archived, src.storageClass):
+	case src.frozen(s.clock.Now()):
 		return nil, gen.NewInvalidObjectStateError("Operation is not valid for the source object's storage class")
 	}
 	if err := (readConditions{ifMatch: in.CopySourceIfMatch, ifNoneMatch: in.CopySourceIfNoneMatch, ifModifiedSince: in.CopySourceIfModifiedSince,

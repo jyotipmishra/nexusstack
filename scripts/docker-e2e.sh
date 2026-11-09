@@ -216,6 +216,15 @@ for bucket in primary backup; do
 	check "delete-bucket $bucket" aws s3api delete-bucket --bucket "$bucket"
 done
 
+echo "S3 archives"
+check "put archived object" aws s3api put-object --bucket photos --key archive/2019.txt --body "$work/cat.txt" --storage-class GLACIER
+check "get-object-attributes" aws s3api get-object-attributes --bucket photos --key archive/2019.txt --object-attributes ObjectSize StorageClass
+expect "attributes" '.ObjectSize == 4 and .StorageClass == "GLACIER"'
+refuse "archived object can't be read" InvalidObjectState aws s3api get-object --bucket photos --key archive/2019.txt "$work/frozen.txt"
+check "restore-object" aws s3api restore-object --bucket photos --key archive/2019.txt --restore-request '{"Days":1,"GlacierJobParameters":{"Tier":"Expedited"}}'
+check "head shows the restore" aws s3api head-object --bucket photos --key archive/2019.txt
+expect "restore under way" '.Restore == "ongoing-request=\"true\""'
+
 echo "S3 Object Lock"
 check "create-bucket with Object Lock" aws s3api create-bucket --bucket vault --object-lock-enabled-for-bucket
 check "put object under legal hold" aws s3api put-object --bucket vault --key record.txt --body "$work/cat.txt" --object-lock-legal-hold-status ON
