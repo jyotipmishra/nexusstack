@@ -161,6 +161,16 @@
         "TestPublicAccessBlockErrors"
       ]
     },
+    "GetBucketAccelerateConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestAccelerateConfigurationErrors"
+      ]
+    },
     "GetBucketAcl": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -211,6 +221,16 @@
         "TestBucketAccess"
       ]
     },
+    "GetBucketLogging": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestBucketLoggingErrors"
+      ]
+    },
     "GetBucketOwnershipControls": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -239,6 +259,16 @@
       ],
       "errorTests": [
         "TestBucketPolicyErrors"
+      ]
+    },
+    "GetBucketRequestPayment": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestRequestPaymentErrors"
       ]
     },
     "GetBucketTagging": {
@@ -383,6 +413,16 @@
         "TestListParts"
       ]
     },
+    "PutBucketAccelerateConfiguration": {
+      "level": "partial",
+      "gaps": "The setting is kept, but there's no accelerated endpoint locally, so requests work the same either way. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestAccelerateConfigurationErrors"
+      ]
+    },
     "PutBucketAcl": {
       "level": "partial",
       "gaps": "ACLs are kept and returned, but access isn't checked against them yet. Grantees given by e-mail can't be resolved. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -423,6 +463,16 @@
         "TestBucketLifecycleErrors"
       ]
     },
+    "PutBucketLogging": {
+      "level": "partial",
+      "gaps": "The target is validated and the setting kept, but access logs aren't delivered yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestBucketLoggingErrors"
+      ]
+    },
     "PutBucketOwnershipControls": {
       "level": "partial",
       "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -441,6 +491,16 @@
       ],
       "errorTests": [
         "TestBucketPolicyErrors"
+      ]
+    },
+    "PutBucketRequestPayment": {
+      "level": "partial",
+      "gaps": "The setting is kept. Requester Pays changes nothing yet, because only the bucket owner has access. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketConfig"
+      ],
+      "errorTests": [
+        "TestRequestPaymentErrors"
       ]
     },
     "PutBucketTagging": {

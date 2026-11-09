@@ -636,3 +636,49 @@ func TestSDKS3Acl(t *testing.T) {
 	_, err = c.PutObjectAcl(ctx, &s3.PutObjectAclInput{Bucket: aws.String("shared"), Key: aws.String("k"), GrantRead: aws.String(`id="not-an-id"`)})
 	wantAPICode(t, err, "InvalidArgument")
 }
+
+func TestSDKS3BucketConfig(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	for _, name := range []string{"site", "site-logs"} {
+		if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(name)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.PutBucketAccelerateConfiguration(ctx, &s3.PutBucketAccelerateConfigurationInput{Bucket: aws.String("site"),
+		AccelerateConfiguration: &s3types.AccelerateConfiguration{Status: s3types.BucketAccelerateStatusEnabled}}); err != nil {
+		t.Fatal(err)
+	}
+	accel, err := c.GetBucketAccelerateConfiguration(ctx, &s3.GetBucketAccelerateConfigurationInput{Bucket: aws.String("site")})
+	if err != nil || accel.Status != s3types.BucketAccelerateStatusEnabled {
+		t.Fatalf("%+v %v", accel, err)
+	}
+	if _, err := c.PutBucketRequestPayment(ctx, &s3.PutBucketRequestPaymentInput{Bucket: aws.String("site"),
+		RequestPaymentConfiguration: &s3types.RequestPaymentConfiguration{Payer: s3types.PayerRequester}}); err != nil {
+		t.Fatal(err)
+	}
+	payment, err := c.GetBucketRequestPayment(ctx, &s3.GetBucketRequestPaymentInput{Bucket: aws.String("site")})
+	if err != nil || payment.Payer != s3types.PayerRequester {
+		t.Fatalf("%+v %v", payment, err)
+	}
+	if _, err := c.PutBucketLogging(ctx, &s3.PutBucketLoggingInput{Bucket: aws.String("site"), BucketLoggingStatus: &s3types.BucketLoggingStatus{
+		LoggingEnabled: &s3types.LoggingEnabled{TargetBucket: aws.String("site-logs"), TargetPrefix: aws.String("site/")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	logging, err := c.GetBucketLogging(ctx, &s3.GetBucketLoggingInput{Bucket: aws.String("site")})
+	if err != nil || aws.ToString(logging.LoggingEnabled.TargetBucket) != "site-logs" || aws.ToString(logging.LoggingEnabled.TargetPrefix) != "site/" {
+		t.Fatalf("%+v %v", logging, err)
+	}
+	_, err = c.PutBucketLogging(ctx, &s3.PutBucketLoggingInput{Bucket: aws.String("site"), BucketLoggingStatus: &s3types.BucketLoggingStatus{
+		LoggingEnabled: &s3types.LoggingEnabled{TargetBucket: aws.String("nowhere"), TargetPrefix: aws.String("")},
+	}})
+	wantAPICode(t, err, "InvalidTargetBucketForLogging")
+	if _, err := c.PutBucketLogging(ctx, &s3.PutBucketLoggingInput{Bucket: aws.String("site"), BucketLoggingStatus: &s3types.BucketLoggingStatus{}}); err != nil {
+		t.Fatal(err)
+	}
+	if logging, _ := c.GetBucketLogging(ctx, &s3.GetBucketLoggingInput{Bucket: aws.String("site")}); logging.LoggingEnabled != nil {
+		t.Fatalf("%+v", logging.LoggingEnabled)
+	}
+}

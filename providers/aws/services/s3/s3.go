@@ -136,6 +136,10 @@ ALTER TABLE buckets ADD COLUMN public_access INTEGER NOT NULL DEFAULT 15;
 `, `
 ALTER TABLE buckets ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
 ALTER TABLE buckets ADD COLUMN lifecycle_min_size TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN accelerate TEXT NOT NULL DEFAULT '';
+ALTER TABLE buckets ADD COLUMN request_payer TEXT NOT NULL DEFAULT 'BucketOwner';
+ALTER TABLE buckets ADD COLUMN logging TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json

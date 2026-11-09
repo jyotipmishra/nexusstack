@@ -127,6 +127,13 @@ check "put object with default encryption" aws s3api put-object --bucket photos 
 expect "default encryption applied" '.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == "alias/photos"'
 check "get-bucket-ownership-controls" aws s3api get-bucket-ownership-controls --bucket photos
 expect "owner enforced" '.OwnershipControls.Rules[0].ObjectOwnership == "BucketOwnerEnforced"'
+check "put-bucket-logging" aws s3api put-bucket-logging --bucket photos --bucket-logging-status \
+	'{"LoggingEnabled":{"TargetBucket":"photos","TargetPrefix":"logs/"}}'
+check "get-bucket-logging" aws s3api get-bucket-logging --bucket photos
+expect "logging target" '.LoggingEnabled.TargetPrefix == "logs/"'
+check "put-bucket-request-payment" aws s3api put-bucket-request-payment --bucket photos --request-payment-configuration Payer=Requester
+check "get-bucket-request-payment" aws s3api get-bucket-request-payment --bucket photos
+expect "requester pays" '.Payer == "Requester"'
 check "get-bucket-acl" aws s3api get-bucket-acl --bucket photos
 expect "owner has full control" '(.Grants | length == 1) and .Grants[0].Permission == "FULL_CONTROL" and .Grants[0].Grantee.Type == "CanonicalUser"'
 check "put-object-acl" aws s3api put-object-acl --bucket photos --key cat.txt --acl bucket-owner-full-control
