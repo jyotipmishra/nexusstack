@@ -145,7 +145,7 @@ func (p *Provider) match(r *http.Request) (registered, bool) {
 		}
 	}
 	cred, err := ParseAuthorization(r.Header.Get("Authorization"))
-	if isPreflight(r) {
+	if isAnonymous(r) {
 		cred, err = Credential{Service: gens3.SigningName}, nil
 	}
 	for _, s := range p.services {
@@ -156,19 +156,23 @@ func (p *Provider) match(r *http.Request) (registered, bool) {
 	return registered{}, false
 }
 
-// isPreflight reports whether a request is a browser's CORS preflight, which never carries
-// credentials. Only S3 has CORS rules, so preflights go to S3, which answers them from the
-// bucket's rules and does nothing else for them.
-func isPreflight(r *http.Request) bool {
+// isAnonymous reports whether a request is one S3 answers without credentials: a browser's
+// CORS preflight, which never carries any, or a visit to a bucket's website endpoint. S3
+// answers a preflight from the bucket's CORS rules and serves a website only the objects
+// anyone may read, and does nothing else for either.
+func isAnonymous(r *http.Request) bool {
+	if _, website := s3.WebsiteBucket(r.Host); website {
+		return true
+	}
 	return r.Method == http.MethodOptions && r.Header.Get("Authorization") == "" && r.Header.Get("X-Amz-Target") == ""
 }
 
-// anonymous is the caller of a preflight request: no account, so it owns nothing.
+// anonymous is the caller of an anonymous request: no account, so it owns nothing.
 var anonymous = kernel.Principal{ID: "anonymous", Scope: kernel.Scope{Provider: "aws"}}
 
 // Authenticate identifies the caller, and verifies the signature if credentials are configured.
 func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
-	if isPreflight(r) {
+	if isAnonymous(r) {
 		return anonymous, nil
 	}
 	header := r.Header.Get("Authorization")

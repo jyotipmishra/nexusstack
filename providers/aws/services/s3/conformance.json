@@ -121,6 +121,16 @@
         "TestBucketTaggingErrors"
       ]
     },
+    "DeleteBucketWebsite": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Website"
+      ],
+      "errorTests": [
+        "TestBucketWebsiteErrors"
+      ]
+    },
     "DeleteObject": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -289,6 +299,16 @@
       ],
       "errorTests": [
         "TestVersioningErrors"
+      ]
+    },
+    "GetBucketWebsite": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Website"
+      ],
+      "errorTests": [
+        "TestBucketWebsiteErrors"
       ]
     },
     "GetObject": {
@@ -521,6 +541,16 @@
       ],
       "errorTests": [
         "TestVersioningErrors"
+      ]
+    },
+    "PutBucketWebsite": {
+      "level": "partial",
+      "gaps": "The bucket is served as a website at <bucket>.s3-website.nexus.localhost, with index and error documents, redirects and routing rules. Visitors see only objects anyone may read through the bucket policy or ACLs, but policy conditions other than those naming specific callers aren't evaluated, and website responses don't support ranges or conditional requests. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Website"
+      ],
+      "errorTests": [
+        "TestBucketWebsiteErrors"
       ]
     },
     "PutObject": {

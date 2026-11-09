@@ -477,7 +477,7 @@ func TestServeHTTP(t *testing.T) {
 	if w.Code != 301 || w.Header().Get("x-amz-bucket-region") != "eu-west-1" {
 		t.Fatalf("head: %d %v", w.Code, w.Header())
 	}
-	w = serve(e, httptest.NewRequest("GET", "/photos?website", nil))
+	w = serve(e, httptest.NewRequest("GET", "/photos?metadataTable", nil))
 	if w.Code != 501 || !strings.Contains(w.Body.String(), "<Code>NotImplemented</Code>") {
 		t.Fatalf("unimplemented: %d %s", w.Code, w.Body)
 	}

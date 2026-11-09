@@ -149,6 +149,10 @@ check "get-bucket-policy" aws s3api get-bucket-policy --bucket photos
 expect "policy" '.Policy | fromjson | .Statement[0].Resource == "arn:aws:s3:::photos/*"'
 check "get-bucket-policy-status" aws s3api get-bucket-policy-status --bucket photos
 expect "public policy" '.PolicyStatus.IsPublic == true'
+check "put-bucket-website" aws s3api put-bucket-website --bucket photos --website-configuration '{"IndexDocument":{"Suffix":"cat.txt"}}'
+# A browser visits the website endpoint anonymously, naming the bucket in the host.
+check "visit website" curl -sf -H 'Host: photos.s3-website.nexus.localhost' http://localhost:4750/
+[ "$out" = "meow" ] || { echo "FAIL  website page: $out" >&2; exit 1; }
 
 check "put-bucket-cors" aws s3api put-bucket-cors --bucket photos --cors-configuration \
 	'{"CORSRules":[{"AllowedOrigins":["http://localhost:3000"],"AllowedMethods":["GET","PUT"],"AllowedHeaders":["*"]}]}'

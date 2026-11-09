@@ -95,6 +95,17 @@ func TestAuthenticate(t *testing.T) {
 	if err != nil || got.ID != "anonymous" || got.Scope.Get("account") != "" {
 		t.Fatalf("%+v, %v", got, err)
 	}
+	// So is a visit to a bucket's website endpoint, which goes to S3 whatever it carries.
+	r = httptest.NewRequest("GET", "/", nil)
+	r.Host = "site.s3-website.nexus.localhost:4750"
+	r.Header.Set("X-Amz-Target", "DynamoDB_20120810.GetItem")
+	if got, err := p.Authenticate(r); err != nil || got.ID != "anonymous" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	r.Header.Del("X-Amz-Target")
+	if svc, ok := p.Match(r); !ok || svc.Descriptor().Name != "s3" {
+		t.Fatal("a website visit didn't go to S3")
+	}
 	// Only a request without credentials or a target counts as one.
 	r = httptest.NewRequest("OPTIONS", "/", nil)
 	r.Header.Set("X-Amz-Target", "DynamoDB_20120810.GetItem")

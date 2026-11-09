@@ -115,19 +115,52 @@ var restrictingOperators = map[string]bool{
 // isPublic applies S3's rule: a policy is public if it allows anyone, unless a condition
 // limits the grant to fixed values of a key that identifies callers.
 func isPublic(d *policy.Document) bool {
+	return slices.ContainsFunc(d.Statement, func(st policy.Statement) bool { return st.Effect == "Allow" && publicStatement(st) })
+}
+
+// publicStatement reports whether a statement applies to anyone, with no condition that
+// limits it to known callers.
+func publicStatement(st policy.Statement) bool {
+	everyone := st.NotPrincipal != nil
+	for typ, values := range st.Principal {
+		everyone = everyone || typ == "*" || typ == "AWS" && slices.Contains(values, "*")
+	}
+	return everyone && !restricted(st.Condition)
+}
+
+// matchesAny reports whether a value matches any of the patterns, as policies match actions
+// and resources: with wildcards, and for actions without regard to case.
+func matchesAny(patterns []string, value string, fold bool) bool {
+	return slices.ContainsFunc(patterns, func(p string) bool {
+		if fold {
+			p, value = strings.ToLower(p), strings.ToLower(value)
+		}
+		return wildcardMatch(p, value)
+	})
+}
+
+// covers reports whether a statement's actions and resources include an action on a resource.
+func covers(st policy.Statement, action, resource string) bool {
+	actionOK := matchesAny(st.Action, action, true) || st.NotAction != nil && !matchesAny(st.NotAction, action, true)
+	resourceOK := matchesAny(st.Resource, resource, false) || st.NotResource != nil && !matchesAny(st.NotResource, resource, false)
+	return actionOK && resourceOK
+}
+
+// policyAllowsAnyone reports whether a policy lets anyone, without credentials, take an
+// action on a resource. A Deny that applies to everyone wins. Conditions that only known
+// callers could meet keep an Allow from counting.
+func policyAllowsAnyone(d *policy.Document, action, resource string) bool {
+	allowed := false
 	for _, st := range d.Statement {
-		if st.Effect != "Allow" {
+		if !covers(st, action, resource) || !publicStatement(st) {
 			continue
 		}
-		everyone := st.NotPrincipal != nil
-		for typ, values := range st.Principal {
-			everyone = everyone || typ == "*" || typ == "AWS" && slices.Contains(values, "*")
+		if st.Effect == "Deny" {
+			return false
 		}
-		if everyone && !restricted(st.Condition) {
-			return true
-		}
+		allowed = true
 	}
-	return false
+	return allowed
 }
 
 func restricted(conditions map[string]map[string][]string) bool {

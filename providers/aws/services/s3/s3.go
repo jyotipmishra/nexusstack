@@ -140,6 +140,8 @@ ALTER TABLE buckets ADD COLUMN lifecycle_min_size TEXT NOT NULL DEFAULT '';
 ALTER TABLE buckets ADD COLUMN accelerate TEXT NOT NULL DEFAULT '';
 ALTER TABLE buckets ADD COLUMN request_payer TEXT NOT NULL DEFAULT 'BucketOwner';
 ALTER TABLE buckets ADD COLUMN logging TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN website TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json
@@ -218,6 +220,10 @@ func (s *Service) Health(ctx context.Context) error { return s.db.PingContext(ct
 // it's rewritten to the path style the routes expect. A request without x-id gets the one
 // its other parameters imply, because some clients only send it when the SDK model has it.
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if bucket, ok := WebsiteBucket(r.Host); ok {
+		s.serveWebsite(w, r, bucket)
+		return
+	}
 	r = r.Clone(r.Context())
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -361,12 +367,7 @@ type bucket struct {
 // expectedOwner, if set, must name the owner. A bucket in another region is redirected
 // unless anyRegion is set, because AWS serves a bucket only from its own region.
 func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, anyRegion bool) (bucket, error) {
-	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess)
-	if errors.Is(err, sql.ErrNoRows) {
-		return b, noSuchBucket(name)
-	}
+	b, err := s.lookupBucket(ctx, name)
 	if err != nil {
 		return b, err
 	}
@@ -382,4 +383,15 @@ func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, an
 		return b, e
 	}
 	return b, nil
+}
+
+// lookupBucket reads a bucket's settings without checking who's asking.
+func (s *Service) lookupBucket(ctx context.Context, name string) (bucket, error) {
+	b := bucket{name: name}
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, noSuchBucket(name)
+	}
+	return b, err
 }

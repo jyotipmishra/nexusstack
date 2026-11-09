@@ -682,3 +682,60 @@ func TestSDKS3BucketConfig(t *testing.T) {
 		t.Fatalf("%+v", logging.LoggingEnabled)
 	}
 }
+
+func TestSDKS3Website(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("www")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.GetBucketWebsite(ctx, &s3.GetBucketWebsiteInput{Bucket: aws.String("www")})
+	wantAPICode(t, err, "NoSuchWebsiteConfiguration")
+	if _, err := c.PutBucketWebsite(ctx, &s3.PutBucketWebsiteInput{Bucket: aws.String("www"), WebsiteConfiguration: &s3types.WebsiteConfiguration{
+		IndexDocument: &s3types.IndexDocument{Suffix: aws.String("index.html")}, ErrorDocument: &s3types.ErrorDocument{Key: aws.String("404.html")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	site, err := c.GetBucketWebsite(ctx, &s3.GetBucketWebsiteInput{Bucket: aws.String("www")})
+	if err != nil || aws.ToString(site.IndexDocument.Suffix) != "index.html" || aws.ToString(site.ErrorDocument.Key) != "404.html" {
+		t.Fatalf("%+v %v", site, err)
+	}
+	if _, err := c.DeletePublicAccessBlock(ctx, &s3.DeletePublicAccessBlockInput{Bucket: aws.String("www")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("www"), Policy: aws.String(
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::www/*"}]}`)}); err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string]string{"index.html": "<h1>home</h1>", "404.html": "not here"} {
+		if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("www"), Key: aws.String(key), Body: strings.NewReader(body),
+			ContentType: aws.String("text/html")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A browser visits anonymously, naming the bucket in the website host.
+	visit := func(path string) (int, string, string) {
+		r, _ := http.NewRequestWithContext(ctx, "GET", nx.Endpoint+path, nil)
+		r.Host = "www.s3-website.nexus.localhost"
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header.Get("Content-Type"), string(data)
+	}
+	if status, typ, body := visit("/"); status != 200 || typ != "text/html" || body != "<h1>home</h1>" {
+		t.Fatalf("%d %s %q", status, typ, body)
+	}
+	if status, _, body := visit("/nowhere"); status != 404 || body != "not here" {
+		t.Fatalf("%d %q", status, body)
+	}
+	if _, err := c.DeleteBucketWebsite(ctx, &s3.DeleteBucketWebsiteInput{Bucket: aws.String("www")}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, body := visit("/"); status != 404 || !strings.Contains(body, "NoSuchWebsiteConfiguration") {
+		t.Fatalf("%d %q", status, body)
+	}
+}
