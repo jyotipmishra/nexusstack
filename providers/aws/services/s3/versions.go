@@ -160,11 +160,11 @@ func (s *Service) PutBucketVersioning(ctx context.Context, in *gen.PutBucketVers
 	cfg := in.VersioningConfiguration
 	switch {
 	case cfg.Status != versioningEnabled && cfg.Status != versioningSuspended:
-		return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
+		return nil, malformedXML()
 	case cfg.MFADelete == "Enabled" || in.MFA != "":
 		return nil, awserr.Unsupported("MFA delete")
 	case cfg.MFADelete != "" && cfg.MFADelete != "Disabled":
-		return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
+		return nil, malformedXML()
 	}
 	if _, err := s.db.ExecContext(ctx, `UPDATE buckets SET versioning = ? WHERE name = ?`, cfg.Status, in.Bucket); err != nil {
 		return nil, err

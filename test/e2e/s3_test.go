@@ -434,3 +434,51 @@ func TestSDKS3BucketPolicy(t *testing.T) {
 	_, err = c.GetBucketPolicyStatus(ctx, &s3.GetBucketPolicyStatusInput{Bucket: aws.String("site")})
 	wantAPICode(t, err, "NoSuchBucketPolicy")
 }
+
+func TestSDKS3Cors(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("uploads")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.GetBucketCors(ctx, &s3.GetBucketCorsInput{Bucket: aws.String("uploads")})
+	wantAPICode(t, err, "NoSuchCORSConfiguration")
+	if _, err := c.PutBucketCors(ctx, &s3.PutBucketCorsInput{Bucket: aws.String("uploads"), CORSConfiguration: &s3types.CORSConfiguration{
+		CORSRules: []s3types.CORSRule{{AllowedOrigins: []string{"http://localhost:3000"}, AllowedMethods: []string{"GET", "PUT"},
+			AllowedHeaders: []string{"*"}, ExposeHeaders: []string{"ETag"}, MaxAgeSeconds: aws.Int32(300)}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetBucketCors(ctx, &s3.GetBucketCorsInput{Bucket: aws.String("uploads")})
+	if err != nil || len(got.CORSRules) != 1 || aws.ToInt32(got.CORSRules[0].MaxAgeSeconds) != 300 {
+		t.Fatalf("%+v %v", got, err)
+	}
+
+	// A browser's preflight carries no credentials, and still reaches the bucket's rules.
+	preflight := func(origin string) *http.Response {
+		r, _ := http.NewRequestWithContext(ctx, "OPTIONS", nx.Endpoint+"/uploads/photo.jpg", nil)
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Access-Control-Request-Method", "PUT")
+		r.Header.Set("Access-Control-Request-Headers", "content-type,x-amz-date")
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if resp := preflight("http://localhost:3000"); resp.StatusCode != 200 || resp.Header.Get("Access-Control-Allow-Origin") != "http://localhost:3000" ||
+		resp.Header.Get("Access-Control-Allow-Headers") != "content-type, x-amz-date" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	if resp := preflight("http://localhost:4000"); resp.StatusCode != 403 {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	if _, err := c.DeleteBucketCors(ctx, &s3.DeleteBucketCorsInput{Bucket: aws.String("uploads")}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := preflight("http://localhost:3000"); resp.StatusCode != 403 {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+}

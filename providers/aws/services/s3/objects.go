@@ -870,7 +870,7 @@ func (s *Service) DeleteObjects(ctx context.Context, in *gen.DeleteObjectsReques
 		return nil, err
 	}
 	if len(in.Delete.Objects) == 0 || len(in.Delete.Objects) > maxDeleteObjects {
-		return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
+		return nil, malformedXML()
 	}
 	if err := requireChecksum(ctx, in.ChecksumAlgorithm); err != nil {
 		return nil, err

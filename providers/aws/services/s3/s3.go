@@ -125,6 +125,8 @@ ALTER TABLE objects ADD COLUMN delete_marker INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX objects_by_seq ON objects (bucket, key, seq);
 `, `
 ALTER TABLE buckets ADD COLUMN policy TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN cors TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json
@@ -224,6 +226,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Handlers see only modeled members, so the headers that describe how the body is
 	// encoded, such as x-amz-decoded-content-length, travel in the context.
 	r = r.WithContext(context.WithValue(r.Context(), headersKey{}, r.Header))
+	bucket, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	if r.Method == http.MethodOptions {
+		s.preflight(w, r, bucket)
+		return
+	}
+	s.addCORSHeaders(w, r, bucket)
 	s.router.ServeHTTP(&partialWriter{ResponseWriter: w}, r)
 }
 
@@ -307,6 +315,10 @@ func canonicalID(account string) string {
 
 func s3Error(code string, status int, message string) *awserr.Error {
 	return &awserr.Error{Type: code, Status: status, Message: message}
+}
+
+func malformedXML() *awserr.Error {
+	return s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
 }
 
 func invalidArgument(message string) *awserr.Error {

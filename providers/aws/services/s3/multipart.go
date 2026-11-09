@@ -307,7 +307,7 @@ func chooseParts(u multipartUpload, listed []gen.CompletedPart, uploaded []part)
 	var chosen []part
 	for i, c := range listed {
 		if c.PartNumber == nil {
-			return nil, s3Error("MalformedXML", http.StatusBadRequest, "The XML you provided was not well-formed or did not validate against our published schema")
+			return nil, malformedXML()
 		}
 		number := *c.PartNumber
 		if i > 0 && number <= chosen[i-1].number {

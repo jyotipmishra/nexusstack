@@ -145,6 +145,9 @@ func (p *Provider) match(r *http.Request) (registered, bool) {
 		}
 	}
 	cred, err := ParseAuthorization(r.Header.Get("Authorization"))
+	if isPreflight(r) {
+		cred, err = Credential{Service: gens3.SigningName}, nil
+	}
 	for _, s := range p.services {
 		if err == nil && cred.Service == s.signing {
 			return s, true
@@ -153,8 +156,21 @@ func (p *Provider) match(r *http.Request) (registered, bool) {
 	return registered{}, false
 }
 
+// isPreflight reports whether a request is a browser's CORS preflight, which never carries
+// credentials. Only S3 has CORS rules, so preflights go to S3, which answers them from the
+// bucket's rules and does nothing else for them.
+func isPreflight(r *http.Request) bool {
+	return r.Method == http.MethodOptions && r.Header.Get("Authorization") == "" && r.Header.Get("X-Amz-Target") == ""
+}
+
+// anonymous is the caller of a preflight request: no account, so it owns nothing.
+var anonymous = kernel.Principal{ID: "anonymous", Scope: kernel.Scope{Provider: "aws"}}
+
 // Authenticate identifies the caller, and verifies the signature if credentials are configured.
 func (p *Provider) Authenticate(r *http.Request) (kernel.Principal, error) {
+	if isPreflight(r) {
+		return anonymous, nil
+	}
 	header := r.Header.Get("Authorization")
 	if header == "" {
 		return kernel.Principal{}, &awsjson.Error{Type: "MissingAuthenticationToken", Status: http.StatusForbidden, Message: "The request must be signed. Set AWS credentials; dummy values are fine."}

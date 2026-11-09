@@ -58,14 +58,22 @@ func TestMatch(t *testing.T) {
 		{"other service", "AWS4-HMAC-SHA256 Credential=a/b/c/lambda/aws4_request", "", false},
 		{"not aws", "Bearer x", "", false},
 		{"nothing", "", "", false},
+		// A browser's CORS preflight has no credentials, and goes to S3.
+		{"preflight", "", "", true},
+		{"signed preflight", "AWS4-HMAC-SHA256 Credential=a/b/c/lambda/aws4_request", "", false},
+		{"preflight with a target", "", "Lambda.Invoke", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest("POST", "/", nil)
+			method := "POST"
+			if strings.Contains(tc.name, "preflight") {
+				method = "OPTIONS"
+			}
+			r := httptest.NewRequest(method, "/", nil)
 			r.Header.Set("Authorization", tc.auth)
 			r.Header.Set("X-Amz-Target", tc.target)
 			svc, ok := p.Match(r)
-			if tc.name == "Streams by target" && svc.Descriptor().Name != "dynamodbstreams" {
-				t.Fatalf("matched %s, want dynamodbstreams", svc.Descriptor().Name)
+			if want := map[string]string{"Streams by target": "dynamodbstreams", "preflight": "s3"}[tc.name]; want != "" && svc.Descriptor().Name != want {
+				t.Fatalf("matched %s, want %s", svc.Descriptor().Name, want)
 			}
 			if ok != tc.want {
 				t.Fatalf("Match = %v, want %v", ok, tc.want)
@@ -81,6 +89,17 @@ func TestAuthenticate(t *testing.T) {
 	got, err := p.Authenticate(r)
 	if err != nil || got.ID != "AKID" || got.Scope.Get("region") != "eu-west-1" || got.Scope.Get("account") != DefaultAccount {
 		t.Fatalf("%+v, %v", got, err)
+	}
+	// A preflight is anonymous: it has no account, so it can't act on anyone's resources.
+	got, err = p.Authenticate(httptest.NewRequest("OPTIONS", "/b/k", nil))
+	if err != nil || got.ID != "anonymous" || got.Scope.Get("account") != "" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	// Only a request without credentials or a target counts as one.
+	r = httptest.NewRequest("OPTIONS", "/", nil)
+	r.Header.Set("X-Amz-Target", "DynamoDB_20120810.GetItem")
+	if _, err := p.Authenticate(r); err == nil {
+		t.Fatal("an unsigned OPTIONS request with a target was accepted")
 	}
 	for _, tc := range []struct{ header, want string }{
 		{"", "MissingAuthenticationToken"},

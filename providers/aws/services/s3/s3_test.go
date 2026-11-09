@@ -99,7 +99,7 @@ func (e *env) create(t *testing.T, ctx context.Context, name string, cfg *gen.Cr
 
 func TestDescriptor(t *testing.T) {
 	d := New().Descriptor()
-	if d.Name != "s3" || d.Operations["CreateBucket"] != kernel.LevelPartial || d.Operations["PutBucketCors"] != kernel.LevelNone {
+	if d.Name != "s3" || d.Operations["CreateBucket"] != kernel.LevelPartial || d.Operations["WriteGetObjectResponse"] != kernel.LevelNone {
 		t.Fatalf("%+v", d)
 	}
 }
@@ -417,7 +417,7 @@ func TestBucketDatabaseFailuresAreReported(t *testing.T) {
 	wantInternal(t, err)
 
 	// A row that can't be read fails the listing.
-	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private', '[]', '', '')`)
+	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private', '[]', '', '', '')`)
 	_, err = e.s.ListBuckets(e.ctx, &gen.ListBucketsRequest{})
 	wantInternal(t, err)
 
@@ -465,7 +465,7 @@ func TestServeHTTP(t *testing.T) {
 	if w.Code != 301 || w.Header().Get("x-amz-bucket-region") != "eu-west-1" {
 		t.Fatalf("head: %d %v", w.Code, w.Header())
 	}
-	w = serve(e, httptest.NewRequest("GET", "/photos?cors", nil))
+	w = serve(e, httptest.NewRequest("GET", "/photos?website", nil))
 	if w.Code != 501 || !strings.Contains(w.Body.String(), "<Code>NotImplemented</Code>") {
 		t.Fatalf("unimplemented: %d %s", w.Code, w.Body)
 	}

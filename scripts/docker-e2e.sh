@@ -125,6 +125,15 @@ expect "policy" '.Policy | fromjson | .Statement[0].Resource == "arn:aws:s3:::ph
 check "get-bucket-policy-status" aws s3api get-bucket-policy-status --bucket photos
 expect "public policy" '.PolicyStatus.IsPublic == true'
 
+check "put-bucket-cors" aws s3api put-bucket-cors --bucket photos --cors-configuration \
+	'{"CORSRules":[{"AllowedOrigins":["http://localhost:3000"],"AllowedMethods":["GET","PUT"],"AllowedHeaders":["*"]}]}'
+check "get-bucket-cors" aws s3api get-bucket-cors --bucket photos
+expect "CORS rule" '.CORSRules[0].AllowedOrigins == ["http://localhost:3000"]'
+# A browser's preflight has no credentials. It must still reach the bucket's rules.
+check "browser preflight" curl -sf -o /dev/null -D - -X OPTIONS http://localhost:4750/photos/cat.txt \
+	-H 'Origin: http://localhost:3000' -H 'Access-Control-Request-Method: PUT'
+printf '%s' "$out" | grep -qi '^access-control-allow-origin: http://localhost:3000' || { printf 'FAIL  preflight headers:\n%s\n' "$out" >&2; exit 1; }
+
 check "put-bucket-versioning" aws s3api put-bucket-versioning --bucket photos --versioning-configuration Status=Enabled
 check "put version 1" aws s3api put-object --bucket photos --key notes.txt --body "$work/cat.txt"
 first=$(printf '%s' "$out" | jq -r .VersionId)
