@@ -14,6 +14,7 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
@@ -28,7 +29,7 @@ func started(t *testing.T, o Options) (*Provider, *clock.Fake) {
 	p := New(o)
 	m := store.New(t.TempDir(), store.Normal)
 	t.Cleanup(func() { _ = m.Close() })
-	k := kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake))}
+	k := kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake)), Events: events.NewBus(events.DefaultOptions(fake))}
 	for _, s := range p.Services() {
 		if err := s.Start(context.Background(), k); err != nil {
 			t.Fatal(err)
@@ -127,7 +128,7 @@ func TestSessionLookupFailureIsInternal(t *testing.T) {
 	dir := t.TempDir()
 	m := store.New(dir, store.Normal)
 	t.Cleanup(func() { _ = m.Close() })
-	k := kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake))}
+	k := kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake)), Events: events.NewBus(events.DefaultOptions(fake))}
 	for _, s := range p.Services() {
 		if err := s.Start(context.Background(), k); err != nil {
 			t.Fatal(err)

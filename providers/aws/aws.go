@@ -102,8 +102,12 @@ func New(o Options) *Provider {
 	}
 	tokens := sts.New()
 	tables := dynamodb.New()
+	// S3 sends its notifications to SQS queues, through the event bus.
+	queues, buckets := sqs.New(), s3.New()
+	queues.AcceptMessages(s3.NotificationEvent)
+	buckets.SetQueues(queues)
 	return &Provider{opts: o, sts: tokens, services: []registered{
-		{service: sqs.New(), signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
+		{service: queues, signing: gensqs.SigningName, target: gensqs.TargetPrefix, writeError: awsjson.WriteError},
 		{service: tables, signing: gendynamodb.SigningName, target: gendynamodb.TargetPrefix, writeError: awsjson.WriteError},
 		// Streams reads DynamoDB's data, so it starts after DynamoDB.
 		{service: dynamodbstreams.New(tables), signing: genstreams.SigningName, target: genstreams.TargetPrefix, writeError: awsjson.WriteError},
@@ -113,7 +117,7 @@ func New(o Options) *Provider {
 		{service: iam.New(), signing: geniam.SigningName, writeError: func(w http.ResponseWriter, err error) {
 			awsquery.WriteError(w, err, geniam.XMLNamespace)
 		}},
-		{service: s3.New(), signing: gens3.SigningName, writeError: restxml.WriteError},
+		{service: buckets, signing: gens3.SigningName, writeError: restxml.WriteError},
 	}}
 }
 

@@ -125,8 +125,14 @@ func (s *Service) setObjectTags(ctx context.Context, b bucket, key, version stri
 			return err
 		}
 		reported = reportedVersion(b.versioning, o.version)
-		_, err = tx.ExecContext(ctx, `UPDATE objects SET tags = ? WHERE bucket = ? AND key = ? AND version = ?`, tagsJSON(tags), b.name, key, o.version)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE objects SET tags = ? WHERE bucket = ? AND key = ? AND version = ?`, tagsJSON(tags), b.name, key, o.version); err != nil {
+			return err
+		}
+		event := "ObjectTagging:Put"
+		if tags == nil {
+			event = "ObjectTagging:Delete"
+		}
+		return s.notify(ctx, tx, event, o)
 	})
 	return reported, err
 }

@@ -382,9 +382,9 @@ func (s *Service) applyToKey(ctx context.Context, tx *sql.Tx, versions []object,
 		switch {
 		case expire:
 			remaining--
-			err = removeVersion(ctx, tx, v.bucket, v.key, v.version)
+			err = s.expireVersion(ctx, tx, v)
 		case class != "" && !v.deleteMarker:
-			err = setStorageClass(ctx, tx, v, class)
+			err = s.setStorageClass(ctx, tx, v, class)
 		}
 		if err != nil {
 			return err
@@ -405,12 +405,12 @@ func (s *Service) applyToCurrent(ctx context.Context, tx *sql.Tx, o object, rema
 		}
 		if o.deleteMarker {
 			if e != nil && e.ExpiredObjectDeleteMarker != nil && *e.ExpiredObjectDeleteMarker && remaining == 1 {
-				return removeVersion(ctx, tx, o.bucket, o.key, o.version)
+				return s.expireVersion(ctx, tx, o)
 			}
 			continue
 		}
 		if e != nil && (e.Days != nil && !now.Before(dueAfter(created, *e.Days)) || e.Date != nil && !now.Before(*e.Date)) {
-			_, err := s.deleteObject(ctx, tx, o.bucket, o.key, "", deleteConditions{})
+			_, err := s.deleteObject(ctx, tx, o.bucket, o.key, "", deleteConditions{expiry: true})
 			return err
 		}
 		for _, t := range r.Transitions {
@@ -429,13 +429,25 @@ func (s *Service) applyToCurrent(ctx context.Context, tx *sql.Tx, o object, rema
 	if class == "" {
 		return nil
 	}
-	return setStorageClass(ctx, tx, o, class)
+	return s.setStorageClass(ctx, tx, o, class)
 }
 
-func setStorageClass(ctx context.Context, tx *sql.Tx, o object, class string) error {
+// setStorageClass moves a version to another storage class, as a transition does.
+func (s *Service) setStorageClass(ctx context.Context, tx *sql.Tx, o object, class string) error {
 	if o.storageClass == class {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE objects SET storage_class = ? WHERE bucket = ? AND key = ? AND version = ?`, class, o.bucket, o.key, o.version)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.notify(ctx, tx, "LifecycleTransition", o)
+}
+
+// expireVersion removes a version, as an expiration does.
+func (s *Service) expireVersion(ctx context.Context, tx *sql.Tx, o object) error {
+	if err := removeVersion(ctx, tx, o.bucket, o.key, o.version); err != nil {
+		return err
+	}
+	return s.notify(ctx, tx, "LifecycleExpiration:Delete", o)
 }

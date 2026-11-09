@@ -420,19 +420,20 @@ func checkWriteConditions(c writeConditions) error {
 
 // save stores a new version of an object, once the bucket and the conditions are confirmed
 // in the same transaction. It returns the object as saved, with its version.
-func (s *Service) save(ctx context.Context, o object, c writeConditions) (object, error) {
+func (s *Service) save(ctx context.Context, o object, c writeConditions, event string) (object, error) {
 	var saved object
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		var err error
-		saved, err = s.saveTx(ctx, tx, o, c)
+		saved, err = s.saveTx(ctx, tx, o, c, event)
 		return err
 	})
 	return saved, err
 }
 
 // saveTx is save within a transaction the caller manages. Without versioning, the new
-// object replaces the null version. With it, the new one is added.
-func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions) (object, error) {
+// object replaces the null version. With it, the new one is added. The bucket's
+// notifications hear of it as the event named.
+func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions, event string) (object, error) {
 	versioning, err := bucketVersioning(ctx, tx, o.bucket)
 	if err != nil {
 		return o, err
@@ -448,6 +449,9 @@ func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeCondi
 	o.version, o.deleteMarker = versionFor(versioning), false
 	o, err = insertObject(ctx, tx, o)
 	o.reported = reportedVersion(versioning, o.version)
+	if err == nil {
+		err = s.notify(ctx, tx, event, o)
+	}
 	return o, err
 }
 
@@ -502,7 +506,7 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	}
 	headers := objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition, ContentEncoding: withoutChunked(in.ContentEncoding),
 		ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation}
-	o, err := s.save(ctx, newObject(in.Bucket, in.Key, r, settingsOf(b, opts, in.ContentType, headers), s.nowMillis()), conditions)
+	o, err := s.save(ctx, newObject(in.Bucket, in.Key, r, settingsOf(b, opts, in.ContentType, headers), s.nowMillis()), conditions, "ObjectCreated:Put")
 	if err != nil {
 		return nil, err
 	}
@@ -798,6 +802,8 @@ type deleteConditions struct {
 	// bypass lets a deletion through governance-mode retention, as
 	// x-amz-bypass-governance-retention asks.
 	bypass bool
+	// expiry marks a deletion by a lifecycle rule, which notifications report as such.
+	expiry bool
 }
 
 func (c deleteConditions) any() bool { return c.ifMatch != "" || c.modified != nil || c.size != nil }
@@ -858,14 +864,24 @@ func (s *Service) deleteObject(ctx context.Context, tx *sql.Tx, bucket, key, ver
 			return deletion{}, lockedError()
 		}
 	}
+	event := "ObjectRemoved:"
+	if c.expiry {
+		event = "LifecycleExpiration:"
+	}
 	switch {
 	case version != "":
-		return deletion{version: reportedVersion(versioning, version), marker: found && o.deleteMarker}, removeVersion(ctx, tx, bucket, key, version)
+		o.bucket, o.version = bucket, version
+		d := deletion{version: reportedVersion(versioning, version), marker: found && o.deleteMarker}
+		return d, firstError(removeVersion(ctx, tx, bucket, key, version), s.notify(ctx, tx, event+"Delete", o))
 	case versioning == "":
-		return deletion{}, removeVersion(ctx, tx, bucket, key, nullVersion)
+		o.bucket, o.version = bucket, nullVersion
+		return deletion{}, firstError(removeVersion(ctx, tx, bucket, key, nullVersion), s.notify(ctx, tx, event+"Delete", o))
 	}
 	marker, err := insertObject(ctx, tx, object{bucket: bucket, key: key, version: versionFor(versioning), deleteMarker: true, modified: s.nowMillis(),
 		headers: objectHeaders{}, metadata: map[string]string{}})
+	if err == nil {
+		err = s.notify(ctx, tx, event+"DeleteMarkerCreated", marker)
+	}
 	return deletion{version: marker.version, marker: true}, err
 }
 
@@ -1020,7 +1036,7 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 		in.ServerSideEncryption == "" && in.WebsiteRedirectLocation == "" && in.ChecksumAlgorithm == "" {
 		return nil, invalidRequest("This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.")
 	}
-	if dst, err = s.save(ctx, dst, conditions); err != nil {
+	if dst, err = s.save(ctx, dst, conditions, "ObjectCreated:Copy"); err != nil {
 		return nil, err
 	}
 	result := &gen.CopyObjectResult{ETag: dst.quotedETag(), LastModified: dst.lastModified(), ChecksumType: dst.checksumType}

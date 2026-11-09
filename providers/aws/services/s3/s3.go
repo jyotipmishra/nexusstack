@@ -26,6 +26,7 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
@@ -153,6 +154,8 @@ CREATE TABLE object_locks (
 	legal_hold TEXT NOT NULL,
 	PRIMARY KEY (bucket, key, version)
 ) WITHOUT ROWID;
+`, events.Migration + `
+ALTER TABLE buckets ADD COLUMN notification TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json
@@ -170,6 +173,10 @@ type Service struct {
 	blobs  *blob.Store
 	router *restxml.Router
 	ops    map[string]restxml.Operation
+	bus    *events.Bus
+	// queues checks that a notification's destination queue exists. Without it, no
+	// destination validates.
+	queues Queues
 }
 
 // New returns an S3 service, ready to be started.
@@ -196,7 +203,8 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	if err := store.Migrate(ctx, db, migrations); err != nil {
 		return err
 	}
-	s.ops = gen.Operations(s)
+	s.ops, s.bus = gen.Operations(s), k.Events
+	k.Events.Register(db)
 	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, s.ops)
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)

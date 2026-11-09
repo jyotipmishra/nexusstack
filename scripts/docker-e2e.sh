@@ -185,6 +185,17 @@ expect "two versions and a marker" '(.Versions | length == 2) and (.DeleteMarker
 check "get an old version" aws s3api get-object --bucket photos --key notes.txt --version-id "$first" "$work/first.txt"
 cmp -s "$work/cat.txt" "$work/first.txt" || { echo "FAIL  the old version's contents differ" >&2; exit 1; }
 
+echo "S3 notifications to SQS"
+check "create-queue for events" aws sqs create-queue --queue-name s3-events
+events_queue=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "put-bucket-notification-configuration" aws s3api put-bucket-notification-configuration --bucket photos --notification-configuration \
+	'{"QueueConfigurations":[{"QueueArn":"arn:aws:sqs:us-east-1:000000000000:s3-events","Events":["s3:ObjectCreated:*"],"Filter":{"Key":{"FilterRules":[{"Name":"prefix","Value":"inbox/"}]}}}]}'
+check "upload to notify about" aws s3api put-object --bucket photos --key inbox/new.txt --body "$work/cat.txt"
+# The test event comes first, then the upload's. Both arrive through the event bus.
+check "receive the notifications" sh -c "for i in 1 2 3 4 5; do aws --endpoint-url http://localhost:4750 --output json sqs receive-message --queue-url '$events_queue' --max-number-of-messages 10 --wait-time-seconds 1; done"
+printf '%s' "$out" | grep -q 'ObjectCreated:Put' && printf '%s' "$out" | grep -q 'inbox/new.txt' || { printf 'FAIL  notification:\n%s\n' "$out" >&2; exit 1; }
+check "delete-queue for events" aws sqs delete-queue --queue-url "$events_queue"
+
 echo "S3 Object Lock"
 check "create-bucket with Object Lock" aws s3api create-bucket --bucket vault --object-lock-enabled-for-bucket
 check "put object under legal hold" aws s3api put-object --bucket vault --key record.txt --body "$work/cat.txt" --object-lock-legal-hold-status ON

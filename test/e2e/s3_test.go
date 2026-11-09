@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/smithy-go"
 
 	"github.com/jyotipmishra/nexusstack/internal/nexustest"
@@ -799,4 +800,55 @@ func TestSDKS3ObjectLock(t *testing.T) {
 	wantAPICode(t, err, "AccessDenied") // Compliance mode can't be weakened.
 	_, err = c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), VersionId: again.VersionId, BypassGovernanceRetention: aws.Bool(true)})
 	wantAPICode(t, err, "AccessDenied")
+}
+
+func TestSDKS3Notifications(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c, q := s3ClientIn(nx.Endpoint, "us-east-1"), client(nx.Endpoint)
+	queue, err := q.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("uploads")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("inbox")}); err != nil {
+		t.Fatal(err)
+	}
+	// A queue that doesn't exist isn't a valid destination.
+	config := func(arn string) *s3types.NotificationConfiguration {
+		return &s3types.NotificationConfiguration{QueueConfigurations: []s3types.QueueConfiguration{{
+			Id: aws.String("new-uploads"), QueueArn: aws.String(arn), Events: []s3types.Event{"s3:ObjectCreated:*"},
+			Filter: &s3types.NotificationConfigurationFilter{Key: &s3types.S3KeyFilter{FilterRules: []s3types.FilterRule{{Name: s3types.FilterRuleNamePrefix, Value: aws.String("in/")}}}},
+		}}}
+	}
+	_, err = c.PutBucketNotificationConfiguration(ctx, &s3.PutBucketNotificationConfigurationInput{Bucket: aws.String("inbox"),
+		NotificationConfiguration: config("arn:aws:sqs:us-east-1:000000000000:missing")})
+	wantAPICode(t, err, "InvalidArgument")
+	if _, err := c.PutBucketNotificationConfiguration(ctx, &s3.PutBucketNotificationConfigurationInput{Bucket: aws.String("inbox"),
+		NotificationConfiguration: config("arn:aws:sqs:us-east-1:000000000000:uploads")}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetBucketNotificationConfiguration(ctx, &s3.GetBucketNotificationConfigurationInput{Bucket: aws.String("inbox")})
+	if err != nil || len(got.QueueConfigurations) != 1 || aws.ToString(got.QueueConfigurations[0].Id) != "new-uploads" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for _, key := range []string{"in/report.csv", "elsewhere.csv"} {
+		if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("inbox"), Key: aws.String(key), Body: strings.NewReader("a,b")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The queue gets S3's test event, then the upload's event, through the event bus.
+	var bodies []string
+	for deadline := time.Now().Add(5 * time.Second); len(bodies) < 2 && time.Now().Before(deadline); {
+		out, err := q.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: queue.QueueUrl, MaxNumberOfMessages: 10, WaitTimeSeconds: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range out.Messages {
+			bodies = append(bodies, aws.ToString(m.Body))
+		}
+	}
+	if len(bodies) != 2 || !strings.Contains(bodies[0], `"Event":"s3:TestEvent"`) || !strings.Contains(bodies[1], `"eventName":"ObjectCreated:Put"`) ||
+		!strings.Contains(bodies[1], `"key":"in/report.csv"`) || !strings.Contains(bodies[1], `"configurationId":"new-uploads"`) {
+		t.Fatalf("%q", bodies)
+	}
 }

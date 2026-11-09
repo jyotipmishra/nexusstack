@@ -20,6 +20,7 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -1014,5 +1015,48 @@ func TestExactlyFullPageHasNoNextToken(t *testing.T) {
 	out, err := e.s.ListQueues(e.ctx, &gen.ListQueuesRequest{MaxResults: ptr(int32(2))})
 	if err != nil || len(out.QueueUrls) != 2 || out.NextToken != "" {
 		t.Fatalf("%+v, %v", out, err)
+	}
+}
+
+func TestMessagesFromEvents(t *testing.T) {
+	m := store.New(t.TempDir(), store.Normal)
+	t.Cleanup(func() { _ = m.Close() })
+	fake := clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	bus := events.NewBus(events.DefaultOptions(fake))
+	s := New()
+	s.AcceptMessages("test.message")
+	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake)), Events: bus}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(kernel.WithPrincipal(context.Background(), principal("111", "us-east-1")), baseURLKey{}, "http://localhost:4750")
+	e := &env{s: s, clock: fake, ctx: ctx}
+	url := e.create(t, "events", nil)
+	if ok, err := s.QueueExists(ctx, "111", "us-east-1", "events"); err != nil || !ok {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if ok, _ := s.QueueExists(ctx, "111", "eu-west-1", "events"); ok {
+		t.Fatal("a queue in another region exists")
+	}
+
+	// An event names its queue by ARN. One for a queue that's gone, or not a queue at all,
+	// is dropped.
+	for _, ev := range []events.Event{
+		{Subject: "arn:aws:sqs:us-east-1:111:events", Data: []byte(`{"Records":[]}`)},
+		{Subject: "arn:aws:sqs:us-east-1:111:deleted", Data: []byte("lost")},
+		{Subject: "arn:aws:sns:us-east-1:111:topic", Data: []byte("lost")},
+	} {
+		if err := s.deliver(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := e.receive(t, url, 10); len(got) != 1 || got[0].Body != `{"Records":[]}` {
+		t.Fatalf("%+v", got)
+	}
+	exec(t, s.db, "PRAGMA foreign_keys = OFF", "DROP TABLE queues")
+	if err := s.deliver(ctx, events.Event{Subject: "arn:aws:sqs:us-east-1:111:events"}); err == nil {
+		t.Fatal("a queue that can't be read didn't fail delivery")
+	}
+	if _, err := s.QueueExists(ctx, "111", "us-east-1", "events"); err == nil {
+		t.Fatal("a queue that can't be read didn't fail the check")
 	}
 }

@@ -1,0 +1,5 @@
+{
+  "connections": {
+    "sqs-queue-messages": "TestSDKS3Notifications"
+  }
+}

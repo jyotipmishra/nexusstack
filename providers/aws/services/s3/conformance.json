@@ -241,6 +241,16 @@
         "TestBucketLoggingErrors"
       ]
     },
+    "GetBucketNotificationConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Notifications"
+      ],
+      "errorTests": [
+        "TestNotificationErrors"
+      ]
+    },
     "GetBucketOwnershipControls": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -521,6 +531,16 @@
       ],
       "errorTests": [
         "TestBucketLoggingErrors"
+      ]
+    },
+    "PutBucketNotificationConfiguration": {
+      "level": "partial",
+      "gaps": "Events go to SQS queues through the event bus, at least once, in S3's event format. SNS topics and Lambda functions aren't built yet, so they fail validation, and get nothing when validation is skipped. EventBridge delivery and the queue's access policy aren't checked or used yet. Restore and replication events never happen, because those features aren't built. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Notifications"
+      ],
+      "errorTests": [
+        "TestNotificationErrors"
       ]
     },
     "PutBucketOwnershipControls": {

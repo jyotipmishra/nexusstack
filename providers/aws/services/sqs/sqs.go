@@ -25,6 +25,7 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
@@ -96,6 +97,53 @@ type Service struct {
 	draining <-chan struct{}
 	mu       sync.Mutex
 	changed  map[int64]chan struct{} // Closed to wake long polls when a queue gets a message.
+	// accepted is the event type whose events are messages for a queue: the event's subject
+	// is the queue's ARN and its data the message body.
+	accepted string
+}
+
+// AcceptMessages makes events of a type messages for the queues they name, as S3 sends its
+// notifications. Call it before Start.
+func (s *Service) AcceptMessages(eventType string) { s.accepted = eventType }
+
+// QueueExists reports whether a queue exists, for services that check a destination.
+func (s *Service) QueueExists(ctx context.Context, account, region, name string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM queues WHERE account = ? AND region = ? AND name = ?)`, account, region, name).Scan(&exists)
+	return exists, err
+}
+
+// deliver puts an event's data in the queue its subject names. An event for a queue that
+// no longer exists is dropped, as AWS drops messages it can't deliver.
+func (s *Service) deliver(ctx context.Context, ev events.Event) error {
+	parts := strings.Split(ev.Subject, ":")
+	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "sqs" {
+		return nil
+	}
+	var q queue
+	err := s.db.QueryRowContext(ctx, `SELECT id, delay, retention FROM queues WHERE account = ? AND region = ? AND name = ?`, parts[4], parts[3], parts[5]).
+		Scan(&q.id, &q.delay, &q.retention)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = s.enqueue(ctx, q, string(ev.Data), q.delay)
+	return err
+}
+
+// enqueue adds a message to a queue, and wakes anyone waiting for one.
+func (s *Service) enqueue(ctx context.Context, q queue, body string, delay int32) (id, sum string, err error) {
+	id, sum, now := rand.Text(), checksum(body), s.nowMillis()
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		q.id, id, body, sum, now+int64(delay)*1000, now+int64(q.retention)*1000)
+	if err != nil {
+		return "", "", err
+	}
+	s.wake(q.id)
+	return id, sum, nil
 }
 
 // New returns an SQS service, ready to be started.
@@ -125,6 +173,9 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	s.db, s.clock, s.ops, s.draining = db, k.Clock, gen.Operations(s), k.Draining
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(expireTimerKind, s.expireMessages)
+	if s.accepted != "" {
+		k.Events.Subscribe("sqs-queue-messages", s.accepted, s.deliver)
+	}
 	return store.InTx(ctx, db, func(tx *sql.Tx) error {
 		return scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: expireTimerKind, Key: "all", At: k.Clock.Now().Add(expireEvery), Every: expireEvery})
 	})
@@ -367,14 +418,10 @@ func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (
 			return nil, err
 		}
 	}
-	id, sum, now := rand.Text(), checksum(in.MessageBody), s.nowMillis()
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		q.id, id, in.MessageBody, sum, now+int64(delay)*1000, now+int64(q.retention)*1000)
+	id, sum, err := s.enqueue(ctx, q, in.MessageBody, delay)
 	if err != nil {
 		return nil, err
 	}
-	s.wake(q.id)
 	return &gen.SendMessageResult{MessageId: id, MD5OfMessageBody: sum}, nil
 }
 

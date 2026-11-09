@@ -247,8 +247,10 @@ func (s *Service) PutObjectAcl(ctx context.Context, in *gen.PutObjectAclRequest)
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE objects SET acl = ? WHERE bucket = ? AND key = ? AND version = ?`, stored, in.Bucket, in.Key, o.version)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE objects SET acl = ? WHERE bucket = ? AND key = ? AND version = ?`, stored, in.Bucket, in.Key, o.version); err != nil {
+			return err
+		}
+		return s.notify(ctx, tx, "ObjectAcl:Put", o)
 	})
 	if err != nil {
 		return nil, err

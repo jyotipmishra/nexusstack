@@ -14,6 +14,7 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/blob"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
+	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
@@ -31,6 +32,7 @@ type env struct {
 	s     *Service
 	clock *clock.Fake
 	sched *scheduler.Scheduler
+	bus   *events.Bus
 	ctx   context.Context // The default caller, in us-east-1.
 	dir   string
 }
@@ -50,11 +52,12 @@ func startIn(t *testing.T, dir string) *env {
 		t.Fatal(err)
 	}
 	sched := scheduler.New(scheduler.DefaultOptions(fake))
+	bus := events.NewBus(events.DefaultOptions(fake))
 	s := New()
-	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Blobs: blobs, Scheduler: sched}); err != nil {
+	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Blobs: blobs, Scheduler: sched, Events: bus}); err != nil {
 		t.Fatal(err)
 	}
-	return &env{s: s, clock: fake, sched: sched, ctx: as(account, "us-east-1"), dir: dir}
+	return &env{s: s, clock: fake, sched: sched, bus: bus, ctx: as(account, "us-east-1"), dir: dir}
 }
 
 // as returns a context for a caller in an account and region.

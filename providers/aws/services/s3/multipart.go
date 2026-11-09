@@ -395,7 +395,7 @@ func (s *Service) CompleteMultipartUpload(ctx context.Context, in *gen.CompleteM
 	}
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		var err error
-		if o, err = s.saveTx(ctx, tx, o, conditions); err != nil {
+		if o, err = s.saveTx(ctx, tx, o, conditions, "ObjectCreated:CompleteMultipartUpload"); err != nil {
 			return err
 		}
 		removed, err := deleteUpload(ctx, tx, u.id)
