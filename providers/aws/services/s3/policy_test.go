@@ -51,7 +51,14 @@ func TestBucketPolicy(t *testing.T) {
 	if e.isPublic(t) {
 		t.Fatal("a policy for one account is public")
 	}
-	e.putPolicy(t, statement(`"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::bkt/*"`))
+	// A new bucket blocks public policies, until that's turned off.
+	public := statement(`"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::bkt/*"`)
+	_, err = e.s.PutBucketPolicy(withHeaders(e.ctx, "Content-MD5", "x"), &gen.PutBucketPolicyRequest{Bucket: "bkt", Policy: public})
+	if e := wantCode(t, err, "AccessDenied", 403); !strings.Contains(e.Message, "BlockPublicPolicy") {
+		t.Fatal(e.Message)
+	}
+	e.allowPublic(t, "bkt")
+	e.putPolicy(t, public)
 	if !e.isPublic(t) {
 		t.Fatal("a policy for everyone isn't public")
 	}

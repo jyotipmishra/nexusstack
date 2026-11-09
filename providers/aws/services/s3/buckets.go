@@ -157,10 +157,18 @@ func (s *Service) CreateBucket(ctx context.Context, in *gen.CreateBucketRequest)
 	if in.CreateBucketConfiguration != nil {
 		tags = in.CreateBucketConfiguration.Tags
 	}
+	// A new bucket blocks public ACLs, so it can't be created with one. An existing bucket
+	// can be given one again only if its public access block allows it.
+	publicACL := slices.Contains(publicACLs, acl)
+	aclBlocked := s3Error("InvalidBucketAclWithBlockPublicAccessError", http.StatusBadRequest, "Bucket cannot have public ACLs set with BlockPublicAccess enabled")
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		var owner, existingRegion string
-		err := tx.QueryRowContext(ctx, `SELECT account, region FROM buckets WHERE name = ?`, in.Bucket).Scan(&owner, &existingRegion)
+		existing := bucket{name: in.Bucket}
+		err := tx.QueryRowContext(ctx, `SELECT account, region, public_access FROM buckets WHERE name = ?`, in.Bucket).
+			Scan(&existing.account, &existing.region, &existing.publicAccess)
+		owner, existingRegion := existing.account, existing.region
 		switch {
+		case errors.Is(err, sql.ErrNoRows) && publicACL:
+			return aclBlocked
 		case errors.Is(err, sql.ErrNoRows):
 			_, err = tx.ExecContext(ctx, `INSERT INTO buckets (name, account, region, location, created, ownership, acl, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				in.Bucket, account, target, location, s.nowMillis(), ownership, acl, tagsJSON(tags))
@@ -171,6 +179,8 @@ func (s *Service) CreateBucket(ctx context.Context, in *gen.CreateBucketRequest)
 			return gen.NewBucketAlreadyExistsError("The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.")
 		case existingRegion != defaultRegion || target != defaultRegion:
 			return gen.NewBucketAlreadyOwnedByYouError("Your previous request to create the named bucket succeeded and you already own it.")
+		case publicACL && existing.blocks(blockPublicACLs):
+			return aclBlocked
 		}
 		// In us-east-1, creating a bucket you already own succeeds and resets its ACL.
 		_, err = tx.ExecContext(ctx, `UPDATE buckets SET acl = ? WHERE name = ?`, acl, in.Bucket)

@@ -177,7 +177,19 @@ func TestCreateBucket(t *testing.T) {
 	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "photos"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "acl", ObjectOwnership: "ObjectWriter", ACL: "public-read"}); err != nil {
+	// A new bucket blocks public ACLs, so one can only be set again once that's turned off.
+	publicACL := &gen.CreateBucketRequest{Bucket: "acl", ObjectOwnership: "ObjectWriter", ACL: "public-read"}
+	_, err = e.s.CreateBucket(e.ctx, publicACL)
+	wantCode(t, err, "InvalidBucketAclWithBlockPublicAccessError", 400)
+	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "acl", ObjectOwnership: "ObjectWriter"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.s.CreateBucket(e.ctx, publicACL)
+	wantCode(t, err, "InvalidBucketAclWithBlockPublicAccessError", 400)
+	if _, err := e.s.DeletePublicAccessBlock(e.ctx, &gen.DeletePublicAccessBlockRequest{Bucket: "acl"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.CreateBucket(e.ctx, publicACL); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "acl", ObjectOwnership: "ObjectWriter"}); err != nil {
@@ -269,7 +281,7 @@ func TestCreateBucketValidation(t *testing.T) {
 	}
 	// The limits themselves are allowed.
 	e.create(t, e.ctx, "tagged", &gen.CreateBucketConfiguration{Tags: append(tags(49), gen.Tag{Key: strings.Repeat("x", 128), Value: strings.Repeat("v", 256)})})
-	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "writer", ObjectOwnership: "ObjectWriter", ACL: "authenticated-read", ObjectLockEnabledForBucket: ptr(false)}); err != nil {
+	if _, err := e.s.CreateBucket(e.ctx, &gen.CreateBucketRequest{Bucket: "writer", ObjectOwnership: "ObjectWriter", ACL: "private", ObjectLockEnabledForBucket: ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
 	var stored string
@@ -417,7 +429,7 @@ func TestBucketDatabaseFailuresAreReported(t *testing.T) {
 	wantInternal(t, err)
 
 	// A row that can't be read fails the listing.
-	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private', '[]', '', '', '')`)
+	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private', '[]', '', '', '', 'AES256', '', 0, '', 15)`)
 	_, err = e.s.ListBuckets(e.ctx, &gen.ListBucketsRequest{})
 	wantInternal(t, err)
 

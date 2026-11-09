@@ -415,6 +415,12 @@ func TestSDKS3BucketPolicy(t *testing.T) {
 	_, err := c.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: aws.String("site")})
 	wantAPICode(t, err, "NoSuchBucketPolicy")
 	doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::site/*"}]}`
+	// A new bucket blocks public policies, as on AWS, until its public access block is removed.
+	_, err = c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("site"), Policy: aws.String(doc)})
+	wantAPICode(t, err, "AccessDenied")
+	if _, err := c.DeletePublicAccessBlock(ctx, &s3.DeletePublicAccessBlockInput{Bucket: aws.String("site")}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("site"), Policy: aws.String(doc)}); err != nil {
 		t.Fatal(err)
 	}
@@ -481,4 +487,66 @@ func TestSDKS3Cors(t *testing.T) {
 	if resp := preflight("http://localhost:3000"); resp.StatusCode != 403 {
 		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
 	}
+}
+
+func TestSDKS3BucketSettings(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("vault")}); err != nil {
+		t.Fatal(err)
+	}
+	enc, err := c.GetBucketEncryption(ctx, &s3.GetBucketEncryptionInput{Bucket: aws.String("vault")})
+	if err != nil || enc.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm != s3types.ServerSideEncryptionAes256 {
+		t.Fatalf("%+v %v", enc, err)
+	}
+	const key = "arn:aws:kms:us-east-1:000000000000:key/vault"
+	if _, err := c.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{Bucket: aws.String("vault"), ServerSideEncryptionConfiguration: &s3types.ServerSideEncryptionConfiguration{
+		Rules: []s3types.ServerSideEncryptionRule{{ApplyServerSideEncryptionByDefault: &s3types.ServerSideEncryptionByDefault{
+			SSEAlgorithm: s3types.ServerSideEncryptionAwsKms, KMSMasterKeyID: aws.String(key)}, BucketKeyEnabled: aws.Bool(true)}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("vault"), Key: aws.String("secret.txt"), Body: strings.NewReader("x")})
+	if err != nil || put.ServerSideEncryption != s3types.ServerSideEncryptionAwsKms || aws.ToString(put.SSEKMSKeyId) != key {
+		t.Fatalf("%+v %v", put, err)
+	}
+	if _, err := c.DeleteBucketEncryption(ctx, &s3.DeleteBucketEncryptionInput{Bucket: aws.String("vault")}); err != nil {
+		t.Fatal(err)
+	}
+
+	own, err := c.GetBucketOwnershipControls(ctx, &s3.GetBucketOwnershipControlsInput{Bucket: aws.String("vault")})
+	if err != nil || own.OwnershipControls.Rules[0].ObjectOwnership != s3types.ObjectOwnershipBucketOwnerEnforced {
+		t.Fatalf("%+v %v", own, err)
+	}
+	if _, err := c.PutBucketOwnershipControls(ctx, &s3.PutBucketOwnershipControlsInput{Bucket: aws.String("vault"), OwnershipControls: &s3types.OwnershipControls{
+		Rules: []s3types.OwnershipControlsRule{{ObjectOwnership: s3types.ObjectOwnershipObjectWriter}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteBucketOwnershipControls(ctx, &s3.DeleteBucketOwnershipControlsInput{Bucket: aws.String("vault")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetBucketOwnershipControls(ctx, &s3.GetBucketOwnershipControlsInput{Bucket: aws.String("vault")})
+	wantAPICode(t, err, "OwnershipControlsNotFoundError")
+
+	block, err := c.GetPublicAccessBlock(ctx, &s3.GetPublicAccessBlockInput{Bucket: aws.String("vault")})
+	if err != nil || !aws.ToBool(block.PublicAccessBlockConfiguration.BlockPublicAcls) || !aws.ToBool(block.PublicAccessBlockConfiguration.RestrictPublicBuckets) {
+		t.Fatalf("%+v %v", block, err)
+	}
+	_, err = c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("vault"), Key: aws.String("open.txt"), Body: strings.NewReader("x"), ACL: s3types.ObjectCannedACLPublicRead})
+	wantAPICode(t, err, "AccessDenied")
+	if _, err := c.PutPublicAccessBlock(ctx, &s3.PutPublicAccessBlockInput{Bucket: aws.String("vault"), PublicAccessBlockConfiguration: &s3types.PublicAccessBlockConfiguration{
+		BlockPublicPolicy: aws.Bool(true),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("vault"), Key: aws.String("open.txt"), Body: strings.NewReader("x"), ACL: s3types.ObjectCannedACLPublicRead}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeletePublicAccessBlock(ctx, &s3.DeletePublicAccessBlockInput{Bucket: aws.String("vault")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetPublicAccessBlock(ctx, &s3.GetPublicAccessBlockInput{Bucket: aws.String("vault")})
+	wantAPICode(t, err, "NoSuchPublicAccessBlockConfiguration")
 }

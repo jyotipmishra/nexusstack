@@ -119,7 +119,7 @@ func (s *Service) CreateMultipartUpload(ctx context.Context, in *gen.CreateMulti
 	if err != nil {
 		return nil, err
 	}
-	st := settingsOf(opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
+	st := settingsOf(b, opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
 		ContentEncoding: in.ContentEncoding, ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation})
 	stored, _ := json.Marshal(storedSettings{ContentType: st.contentType, StorageClass: st.storageClass, SSE: st.sse, KMSKey: st.kmsKey, ACL: st.acl,
 		Headers: st.headers, Metadata: st.metadata, Tags: st.tags}) // Settings hold only strings.

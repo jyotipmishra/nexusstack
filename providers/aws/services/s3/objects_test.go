@@ -531,6 +531,7 @@ func TestPutObjectValidation(t *testing.T) {
 		{"storage class", gen.PutObjectRequest{StorageClass: "EXPRESS_ONEZONE"}, "InvalidStorageClass", 400},
 		{"acl", gen.PutObjectRequest{Bucket: "writer", ACL: "everyone"}, "InvalidArgument", 400},
 		{"acl without acls", gen.PutObjectRequest{ACL: "public-read"}, "AccessControlListNotSupported", 400},
+		{"public acl blocked", gen.PutObjectRequest{Bucket: "writer", ACL: "authenticated-read"}, "AccessDenied", 403},
 		{"grant without acls", gen.PutObjectRequest{GrantRead: "id=x"}, "AccessControlListNotSupported", 400},
 		{"grant", gen.PutObjectRequest{Bucket: "writer", GrantRead: "id=x"}, "NotImplemented", 501},
 		{"customer key", gen.PutObjectRequest{SSECustomerAlgorithm: "AES256"}, "NotImplemented", 501},
@@ -561,6 +562,10 @@ func TestPutObjectValidation(t *testing.T) {
 		})
 	}
 	// The limits themselves, and the ACLs that give the bucket owner full control, are fine.
+	// Public ACLs are fine once the bucket no longer blocks them.
+	if _, err := e.s.DeletePublicAccessBlock(e.ctx, &gen.DeletePublicAccessBlockRequest{Bucket: "writer"}); err != nil {
+		t.Fatal(err)
+	}
 	for _, in := range []gen.PutObjectRequest{
 		{Key: strings.Repeat("k", 1024)},
 		{Metadata: map[string]string{"k": strings.Repeat("v", 2047)}},

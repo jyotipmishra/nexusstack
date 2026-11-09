@@ -233,6 +233,9 @@ func checkWrite(b bucket, o writeOptions) error {
 	if b.ownership == defaultOwnership && (o.grants != "" || o.acl != "" && o.acl != "private" && o.acl != "bucket-owner-full-control") {
 		return s3Error("AccessControlListNotSupported", http.StatusBadRequest, "The bucket does not allow ACLs")
 	}
+	if slices.Contains(publicACLs, o.acl) && b.blocks(blockPublicACLs) {
+		return publicACLsBlocked()
+	}
 	switch {
 	case o.grants != "":
 		return awserr.Unsupported("Grant headers")
@@ -275,8 +278,9 @@ func parseTagging(text string) ([]gen.Tag, error) {
 	return tags, checkObjectTags(tags)
 }
 
-// settingsOf turns validated write options into an object's settings.
-func settingsOf(o writeOptions, contentType string, headers objectHeaders) settings {
+// settingsOf turns validated write options into an object's settings. Without encryption
+// headers, an object gets the bucket's default encryption.
+func settingsOf(b bucket, o writeOptions, contentType string, headers objectHeaders) settings {
 	tags, _ := parseTagging(o.tagging) // checkWrite has validated them.
 	s := settings{contentType: contentType, storageClass: o.storageClass, sse: o.sse, kmsKey: o.kmsKey, acl: o.acl, headers: headers, metadata: o.metadata, tags: tags}
 	if s.contentType == "" {
@@ -286,7 +290,7 @@ func settingsOf(o writeOptions, contentType string, headers objectHeaders) setti
 		s.storageClass = defaultClass
 	}
 	if s.sse == "" {
-		s.sse = defaultSSE
+		s.sse, s.kmsKey = b.sse, b.kmsKey
 	}
 	if s.acl == "" {
 		s.acl = defaultACL
@@ -483,7 +487,7 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	}
 	headers := objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition, ContentEncoding: withoutChunked(in.ContentEncoding),
 		ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation}
-	o, err := s.save(ctx, newObject(in.Bucket, in.Key, r, settingsOf(opts, in.ContentType, headers), s.nowMillis()), conditions)
+	o, err := s.save(ctx, newObject(in.Bucket, in.Key, r, settingsOf(b, opts, in.ContentType, headers), s.nowMillis()), conditions)
 	if err != nil {
 		return nil, err
 	}
@@ -974,7 +978,7 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 	if err := loadParts(ctx, s.db, &src); err != nil {
 		return nil, err
 	}
-	dst, err := s.copied(src, in, opts)
+	dst, err := s.copied(b, src, in, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -1006,10 +1010,10 @@ func copySource(ctx context.Context, q querier, b bucket, key, version string) (
 
 // copied builds the destination of a copy: the source's contents, with its settings or the
 // request's, as the directives say.
-func (s *Service) copied(src object, in *gen.CopyObjectRequest, opts writeOptions) (object, error) {
+func (s *Service) copied(b bucket, src object, in *gen.CopyObjectRequest, opts writeOptions) (object, error) {
 	dst := src
 	dst.bucket, dst.key, dst.version, dst.modified = in.Bucket, in.Key, nullVersion, s.nowMillis()
-	st := settingsOf(opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
+	st := settingsOf(b, opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
 		ContentEncoding: in.ContentEncoding, ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation})
 	if in.MetadataDirective == "REPLACE" {
 		dst.contentType, dst.headers, dst.metadata = st.contentType, st.headers, st.metadata

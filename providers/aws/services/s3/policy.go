@@ -186,16 +186,22 @@ func (s *Service) storedPolicy(ctx context.Context, bucket string) (string, erro
 // PutBucketPolicy sets a bucket's policy, kept exactly as sent. Policies are stored and
 // reported, but requests aren't checked against them yet.
 func (s *Service) PutBucketPolicy(ctx context.Context, in *gen.PutBucketPolicyRequest) (*gen.Unit, error) {
-	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
 		return nil, err
 	}
 	if err := requireChecksum(ctx, in.ChecksumAlgorithm); err != nil {
 		return nil, err
 	}
-	if _, err := parseBucketPolicy(in.Policy, in.Bucket); err != nil {
+	d, err := parseBucketPolicy(in.Policy, in.Bucket)
+	if err != nil {
 		return nil, err
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE buckets SET policy = ? WHERE name = ?`, in.Policy, in.Bucket)
+	if b.blocks(blockPublicPolicy) && isPublic(d) {
+		return nil, s3Error("AccessDenied", http.StatusForbidden,
+			"User is not authorized to perform: s3:PutBucketPolicy on resource: \"arn:aws:s3:::"+in.Bucket+"\" because public policies are blocked by the BlockPublicPolicy block public access setting.")
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE buckets SET policy = ? WHERE name = ?`, in.Policy, in.Bucket)
 	return &gen.Unit{}, err
 }
 

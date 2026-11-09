@@ -118,6 +118,15 @@ check "delete-object-tagging" aws s3api delete-object-tagging --bucket photos --
 check "get-object-tagging after delete" aws s3api get-object-tagging --bucket photos --key cat.txt
 expect "no object tags" '(.TagSet // []) == []'
 
+check "get-public-access-block" aws s3api get-public-access-block --bucket photos
+expect "public access blocked" '.PublicAccessBlockConfiguration.BlockPublicPolicy == true'
+check "delete-public-access-block" aws s3api delete-public-access-block --bucket photos
+check "put-bucket-encryption" aws s3api put-bucket-encryption --bucket photos --server-side-encryption-configuration \
+	'{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"aws:kms","KMSMasterKeyID":"alias/photos"}}]}'
+check "put object with default encryption" aws s3api put-object --bucket photos --key secret.txt --body "$work/cat.txt"
+expect "default encryption applied" '.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == "alias/photos"'
+check "get-bucket-ownership-controls" aws s3api get-bucket-ownership-controls --bucket photos
+expect "owner enforced" '.OwnershipControls.Rules[0].ObjectOwnership == "BucketOwnerEnforced"'
 check "put-bucket-policy" aws s3api put-bucket-policy --bucket photos --policy \
 	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos/*"}]}'
 check "get-bucket-policy" aws s3api get-bucket-policy --bucket photos
@@ -157,6 +166,8 @@ check "role survives" aws iam get-role --role-name app
 check "bucket tags survive" aws s3api get-bucket-tagging --bucket photos
 expect "bucket tag" '.TagSet[0].Value == "media"'
 check "bucket policy survives" aws s3api get-bucket-policy --bucket photos
+check "bucket encryption survives" aws s3api get-bucket-encryption --bucket photos
+expect "kms default" '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm == "aws:kms"'
 check "delete-bucket-policy" aws s3api delete-bucket-policy --bucket photos
 
 echo "Clean up"

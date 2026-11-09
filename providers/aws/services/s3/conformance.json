@@ -32,7 +32,7 @@
     },
     "CreateBucket": {
       "level": "partial",
-      "gaps": "Grant headers, Object Lock, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept, but Block Public Access isn't applied, because access isn't checked locally yet.",
+      "gaps": "Grant headers, Object Lock, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept. A public ACL is refused, because a new bucket blocks public ACLs, as on AWS.",
       "sdkTests": [
         "TestSDKS3Buckets"
       ],
@@ -69,6 +69,26 @@
       ],
       "errorTests": [
         "TestBucketCorsErrors"
+      ]
+    },
+    "DeleteBucketEncryption": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestBucketEncryptionErrors"
+      ]
+    },
+    "DeleteBucketOwnershipControls": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestOwnershipControlsErrors"
       ]
     },
     "DeleteBucketPolicy": {
@@ -121,6 +141,16 @@
         "TestDeleteObjects"
       ]
     },
+    "DeletePublicAccessBlock": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestPublicAccessBlockErrors"
+      ]
+    },
     "GetBucketCors": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -131,6 +161,16 @@
         "TestBucketCorsErrors"
       ]
     },
+    "GetBucketEncryption": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestBucketEncryptionErrors"
+      ]
+    },
     "GetBucketLocation": {
       "level": "partial",
       "gaps": "Only the owner can read it, because bucket policies aren't supported yet.",
@@ -139,6 +179,16 @@
       ],
       "errorTests": [
         "TestBucketAccess"
+      ]
+    },
+    "GetBucketOwnershipControls": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestOwnershipControlsErrors"
       ]
     },
     "GetBucketPolicy": {
@@ -153,7 +203,7 @@
     },
     "GetBucketPolicyStatus": {
       "level": "partial",
-      "gaps": "Block Public Access settings aren't taken into account yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3BucketPolicy"
       ],
@@ -200,6 +250,16 @@
       ],
       "errorTests": [
         "TestObjectTaggingErrors"
+      ]
+    },
+    "GetPublicAccessBlock": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestPublicAccessBlockErrors"
       ]
     },
     "HeadBucket": {
@@ -293,9 +353,29 @@
         "TestBucketCorsErrors"
       ]
     },
+    "PutBucketEncryption": {
+      "level": "partial",
+      "gaps": "New objects get the default encryption, but nothing is encrypted at rest and KMS keys aren't checked. Objects don't report the bucket key setting. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestBucketEncryptionErrors"
+      ]
+    },
+    "PutBucketOwnershipControls": {
+      "level": "partial",
+      "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestOwnershipControlsErrors"
+      ]
+    },
     "PutBucketPolicy": {
       "level": "partial",
-      "gaps": "The policy is validated and kept, but requests aren't checked against it yet. Block Public Access settings don't apply yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "The policy is validated and kept, but requests aren't checked against it yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3BucketPolicy"
       ],
@@ -343,6 +423,16 @@
       ],
       "errorTests": [
         "TestObjectTaggingErrors"
+      ]
+    },
+    "PutPublicAccessBlock": {
+      "level": "partial",
+      "gaps": "BlockPublicAcls and BlockPublicPolicy apply. IgnorePublicAcls and RestrictPublicBuckets are kept, but access isn't checked yet, so they change nothing. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketSettings"
+      ],
+      "errorTests": [
+        "TestPublicAccessBlockErrors"
       ]
     },
     "UploadPart": {

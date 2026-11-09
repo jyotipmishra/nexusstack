@@ -127,6 +127,12 @@ CREATE INDEX objects_by_seq ON objects (bucket, key, seq);
 ALTER TABLE buckets ADD COLUMN policy TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE buckets ADD COLUMN cors TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN sse TEXT NOT NULL DEFAULT 'AES256';
+ALTER TABLE buckets ADD COLUMN sse_kms_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE buckets ADD COLUMN bucket_key INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE buckets ADD COLUMN blocked_encryption TEXT NOT NULL DEFAULT '';
+ALTER TABLE buckets ADD COLUMN public_access INTEGER NOT NULL DEFAULT 15;
 `}
 
 //go:embed conformance.json
@@ -336,7 +342,10 @@ func noSuchBucket(name string) *awserr.Error {
 }
 
 type bucket struct {
-	name, account, region, location, ownership, versioning string
+	name, account, region, location, ownership, versioning, acl string
+	// sse and kmsKey are the encryption new objects get when a request names none.
+	sse, kmsKey  string
+	publicAccess int
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -344,8 +353,8 @@ type bucket struct {
 // unless anyRegion is set, because AWS serves a bucket only from its own region.
 func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, anyRegion bool) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}
