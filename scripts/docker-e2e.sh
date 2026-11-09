@@ -45,6 +45,17 @@ check() {
 	passed=$((passed + 1))
 	printf 'ok    %s\n' "$name"
 }
+# refuse runs a command that must fail with the error code given.
+refuse() {
+	name=$1 code=$2
+	shift 2
+	if out=$("$@" 2>&1) || ! printf '%s' "$out" | grep -q "$code"; then
+		printf 'FAIL  %s: expected %s, got\n%s\n' "$name" "$code" "$out" >&2
+		exit 1
+	fi
+	passed=$((passed + 1))
+	printf 'ok    %s\n' "$name"
+}
 # expect fails unless a jq filter over the last output is true.
 expect() {
 	if ! printf '%s' "$out" | jq -e "$2" >/dev/null 2>&1; then
@@ -173,6 +184,17 @@ check "list-object-versions" aws s3api list-object-versions --bucket photos --pr
 expect "two versions and a marker" '(.Versions | length == 2) and (.DeleteMarkers | length == 1)'
 check "get an old version" aws s3api get-object --bucket photos --key notes.txt --version-id "$first" "$work/first.txt"
 cmp -s "$work/cat.txt" "$work/first.txt" || { echo "FAIL  the old version's contents differ" >&2; exit 1; }
+
+echo "S3 Object Lock"
+check "create-bucket with Object Lock" aws s3api create-bucket --bucket vault --object-lock-enabled-for-bucket
+check "put object under legal hold" aws s3api put-object --bucket vault --key record.txt --body "$work/cat.txt" --object-lock-legal-hold-status ON
+held=$(printf '%s' "$out" | jq -r .VersionId)
+check "get-object-legal-hold" aws s3api get-object-legal-hold --bucket vault --key record.txt
+expect "legal hold" '.LegalHold.Status == "ON"'
+refuse "locked version can't be deleted" AccessDenied aws s3api delete-object --bucket vault --key record.txt --version-id "$held"
+check "lift legal hold" aws s3api put-object-legal-hold --bucket vault --key record.txt --legal-hold Status=OFF
+check "delete the version" aws s3api delete-object --bucket vault --key record.txt --version-id "$held"
+check "delete-bucket vault" aws s3api delete-bucket --bucket vault
 
 echo "Restart"
 compose restart >/dev/null 2>&1

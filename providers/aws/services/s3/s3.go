@@ -142,6 +142,17 @@ ALTER TABLE buckets ADD COLUMN request_payer TEXT NOT NULL DEFAULT 'BucketOwner'
 ALTER TABLE buckets ADD COLUMN logging TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE buckets ADD COLUMN website TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN object_lock TEXT NOT NULL DEFAULT '';
+CREATE TABLE object_locks (
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	until INTEGER NOT NULL,
+	legal_hold TEXT NOT NULL,
+	PRIMARY KEY (bucket, key, version)
+) WITHOUT ROWID;
 `}
 
 //go:embed conformance.json
@@ -361,6 +372,8 @@ type bucket struct {
 	// sse and kmsKey are the encryption new objects get when a request names none.
 	sse, kmsKey  string
 	publicAccess int
+	// objectLock is the bucket's Object Lock configuration as JSON, or "" if it's off.
+	objectLock string
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -388,8 +401,8 @@ func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, an
 // lookupBucket reads a bucket's settings without checking who's asking.
 func (s *Service) lookupBucket(ctx context.Context, name string) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access, object_lock FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess, &b.objectLock)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}

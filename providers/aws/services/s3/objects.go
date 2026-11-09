@@ -75,6 +75,9 @@ type object struct {
 	deleteMarker bool
 	// reported is the version ID responses about this object carry, if any.
 	reported string
+	// lock is the version's Object Lock state, kept apart from the object's row. Writes
+	// save it, and reads that need it load it.
+	lock objectLock
 }
 
 // part is one part of a multipart object or upload, stored as its own blob.
@@ -210,6 +213,7 @@ type settings struct {
 	headers                                     objectHeaders
 	metadata                                    map[string]string
 	tags                                        []gen.Tag
+	lock                                        objectLock
 }
 
 // writeOptions are the request members that decide an object's settings, shared by the
@@ -219,6 +223,7 @@ type writeOptions struct {
 	lockMode, lockHold                                           string
 	lockUntil                                                    *time.Time
 	metadata                                                     map[string]string
+	now                                                          time.Time // When the write happens, which retention dates must follow.
 }
 
 // checkWrite validates the options of a write to a bucket.
@@ -245,8 +250,9 @@ func checkWrite(b bucket, o writeOptions) error {
 		return invalidArgument("The encryption method specified is not supported")
 	case o.kmsKey != "" && !strings.HasPrefix(o.sse, "aws:kms"):
 		return invalidArgument("Server Side Encryption with AWS KMS managed key requires HTTP header x-amz-server-side-encryption : aws:kms")
-	case o.lockMode != "" || o.lockHold != "" || o.lockUntil != nil:
-		return invalidRequest("Bucket is missing Object Lock Configuration")
+	}
+	if _, err := lockFor(b, o.lockMode, o.lockHold, o.lockUntil, o.now); err != nil {
+		return err
 	}
 	size := 0
 	for k, v := range o.metadata {
@@ -281,8 +287,10 @@ func parseTagging(text string) ([]gen.Tag, error) {
 // settingsOf turns validated write options into an object's settings. Without encryption
 // headers, an object gets the bucket's default encryption.
 func settingsOf(b bucket, o writeOptions, contentType string, headers objectHeaders) settings {
-	tags, _ := parseTagging(o.tagging) // checkWrite has validated them.
-	s := settings{contentType: contentType, storageClass: o.storageClass, sse: o.sse, kmsKey: o.kmsKey, acl: o.acl, headers: headers, metadata: o.metadata, tags: tags}
+	tags, _ := parseTagging(o.tagging)                                // checkWrite has validated them.
+	lock, _ := lockFor(b, o.lockMode, o.lockHold, o.lockUntil, o.now) // checkWrite has validated it.
+	s := settings{contentType: contentType, storageClass: o.storageClass, sse: o.sse, kmsKey: o.kmsKey, acl: o.acl, headers: headers, metadata: o.metadata, tags: tags,
+		lock: lock}
 	if s.contentType == "" {
 		s.contentType = defaultType
 	}
@@ -453,7 +461,7 @@ func newObject(bucket, key string, r received, st settings, now int64) object {
 		bucket: bucket, key: key, version: nullVersion, blob: r.ref.SHA256, size: r.ref.Size, etag: r.ref.MD5, modified: now,
 		contentType: st.contentType, headers: st.headers, metadata: st.metadata, storageClass: st.storageClass,
 		checksumAlgorithm: r.checksumAlgorithm, checksum: r.checksum, sse: st.sse, kmsKey: st.kmsKey, acl: st.acl, tags: st.tags,
-		checksumType: checksumFull,
+		checksumType: checksumFull, lock: st.lock,
 	}
 }
 
@@ -467,6 +475,7 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 		acl: in.ACL, grants: in.GrantFullControl + in.GrantRead + in.GrantReadACP + in.GrantWriteACP, storageClass: in.StorageClass,
 		sse: in.ServerSideEncryption, kmsKey: in.SSEKMSKeyId, sseCustomer: in.SSECustomerAlgorithm + in.SSECustomerKey, tagging: in.Tagging,
 		lockMode: in.ObjectLockMode, lockHold: in.ObjectLockLegalHoldStatus, lockUntil: in.ObjectLockRetainUntilDate, metadata: in.Metadata,
+		now: s.clock.Now(),
 	}
 	conditions := writeConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch}
 	switch {
@@ -477,6 +486,12 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	}
 	if err := firstError(checkKey(in.Key), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
 		return nil, err
+	}
+	// S3 requires an integrity check on uploads that set Object Lock.
+	if in.ObjectLockMode != "" || in.ObjectLockLegalHoldStatus != "" || in.ObjectLockRetainUntilDate != nil {
+		if err := requireChecksum(ctx, in.ChecksumAlgorithm); err != nil {
+			return nil, err
+		}
 	}
 	r, err := s.receive(ctx, upload{body: in.Body, contentMD5: in.ContentMD5, declaredAlgorithm: in.ChecksumAlgorithm, contentEncoding: in.ContentEncoding,
 		checksums: checksumValues{"CRC32": in.ChecksumCRC32, "CRC32C": in.ChecksumCRC32C, "CRC64NVME": in.ChecksumCRC64NVME, "SHA1": in.ChecksumSHA1,
@@ -672,7 +687,7 @@ func (s *Service) readObject(ctx context.Context, bucketName, key, version, expe
 	if err := c.check(o); err != nil {
 		return o, byteRange{}, err
 	}
-	if err := loadParts(ctx, s.db, &o); err != nil {
+	if err := firstError(loadParts(ctx, s.db, &o), loadLock(ctx, s.db, &o)); err != nil {
 		return o, byteRange{}, err
 	}
 	r, err := chooseRange(o, rangeHeader, part)
@@ -733,6 +748,7 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 		ContentLanguage:    override(in.ResponseContentLanguage, o.headers.ContentLanguage),
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
+	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -763,6 +779,7 @@ func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*g
 		ContentLanguage:    override(in.ResponseContentLanguage, o.headers.ContentLanguage),
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
+	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -778,6 +795,9 @@ type deleteConditions struct {
 	ifMatch  string
 	modified *time.Time
 	size     *int64
+	// bypass lets a deletion through governance-mode retention, as
+	// x-amz-bypass-governance-retention asks.
+	bypass bool
 }
 
 func (c deleteConditions) any() bool { return c.ifMatch != "" || c.modified != nil || c.size != nil }
@@ -829,6 +849,15 @@ func (s *Service) deleteObject(ctx context.Context, tx *sql.Tx, bucket, key, ver
 	if err := c.check(o, found); err != nil {
 		return deletion{}, err
 	}
+	// A locked version can't be removed. A delete marker on top of it can be added.
+	if version != "" && found {
+		if err := loadLock(ctx, tx, &o); err != nil {
+			return deletion{}, err
+		}
+		if o.lock.protects(s.clock.Now(), c.bypass) {
+			return deletion{}, lockedError()
+		}
+	}
 	switch {
 	case version != "":
 		return deletion{version: reportedVersion(versioning, version), marker: found && o.deleteMarker}, removeVersion(ctx, tx, bucket, key, version)
@@ -849,7 +878,8 @@ func (s *Service) DeleteObject(ctx context.Context, in *gen.DeleteObjectRequest)
 	if err := checkVersionID(in.VersionId); err != nil {
 		return nil, err
 	}
-	c := deleteConditions{ifMatch: in.IfMatch, modified: in.IfMatchLastModifiedTime, size: in.IfMatchSize}
+	c := deleteConditions{ifMatch: in.IfMatch, modified: in.IfMatchLastModifiedTime, size: in.IfMatchSize,
+		bypass: in.BypassGovernanceRetention != nil && *in.BypassGovernanceRetention}
 	var d deletion
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		var err error
@@ -883,7 +913,8 @@ func (s *Service) DeleteObjects(ctx context.Context, in *gen.DeleteObjectsReques
 	quiet := in.Delete.Quiet != nil && *in.Delete.Quiet
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
 		for _, id := range in.Delete.Objects {
-			c := deleteConditions{ifMatch: id.ETag, modified: id.LastModifiedTime, size: id.Size}
+			c := deleteConditions{ifMatch: id.ETag, modified: id.LastModifiedTime, size: id.Size,
+				bypass: in.BypassGovernanceRetention != nil && *in.BypassGovernanceRetention}
 			err := checkVersionID(id.VersionId)
 			var d deletion
 			if err == nil {
@@ -947,6 +978,7 @@ func (s *Service) CopyObject(ctx context.Context, in *gen.CopyObjectRequest) (*g
 		acl: in.ACL, grants: in.GrantFullControl + in.GrantRead + in.GrantReadACP + in.GrantWriteACP, storageClass: in.StorageClass,
 		sse: in.ServerSideEncryption, kmsKey: in.SSEKMSKeyId, sseCustomer: in.SSECustomerAlgorithm + in.SSECustomerKey + in.CopySourceSSECustomerAlgorithm,
 		tagging: in.Tagging, lockMode: in.ObjectLockMode, lockHold: in.ObjectLockLegalHoldStatus, lockUntil: in.ObjectLockRetainUntilDate, metadata: in.Metadata,
+		now: s.clock.Now(),
 	}
 	conditions := writeConditions{ifMatch: in.IfMatch, ifNoneMatch: in.IfNoneMatch}
 	directives := []string{"", "COPY", "REPLACE"}
@@ -1023,7 +1055,8 @@ func (s *Service) copied(b bucket, src object, in *gen.CopyObjectRequest, opts w
 	if in.TaggingDirective == "REPLACE" {
 		dst.tags = st.tags
 	}
-	dst.storageClass, dst.sse, dst.kmsKey, dst.acl = st.storageClass, st.sse, st.kmsKey, st.acl
+	// A copy gets the lock the request or the bucket's default retention gives it, not the source's.
+	dst.storageClass, dst.sse, dst.kmsKey, dst.acl, dst.lock = st.storageClass, st.sse, st.kmsKey, st.acl, st.lock
 	algorithm := strings.ToUpper(in.ChecksumAlgorithm)
 	if algorithm == "" || algorithm == src.checksumAlgorithm {
 		return dst, nil

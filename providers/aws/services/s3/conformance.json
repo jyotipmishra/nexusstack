@@ -32,7 +32,7 @@
     },
     "CreateBucket": {
       "level": "partial",
-      "gaps": "Grant headers, Object Lock, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept. A public ACL is refused, because a new bucket blocks public ACLs, as on AWS.",
+      "gaps": "Grant headers, account regional namespaces and directory buckets aren't supported yet. Canned ACLs and tags are kept. A public ACL is refused, because a new bucket blocks public ACLs, as on AWS.",
       "sdkTests": [
         "TestSDKS3Buckets"
       ],
@@ -42,7 +42,7 @@
     },
     "CreateMultipartUpload": {
       "level": "partial",
-      "gaps": "Lifecycle rules don't abort incomplete uploads yet, so they stay until completed or aborted. Customer-provided keys, grant headers and Object Lock aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "Customer-provided keys and grant headers aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3MultipartUploads"
       ],
@@ -332,6 +332,36 @@
         "TestAclErrors"
       ]
     },
+    "GetObjectLegalHold": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockErrors"
+      ]
+    },
+    "GetObjectLockConfiguration": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockConfigurationErrors"
+      ]
+    },
+    "GetObjectRetention": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockErrors"
+      ]
+    },
     "GetObjectTagging": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -555,7 +585,7 @@
     },
     "PutObject": {
       "level": "partial",
-      "gaps": "Encryption settings are kept and reported, but contents are stored unencrypted. Customer-provided keys, grant headers, Object Lock and appends aren't supported yet. Signed aws-chunked uploads are accepted, but their chunk signatures aren't checked. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "Encryption settings are kept and reported, but contents are stored unencrypted. Customer-provided keys, grant headers and appends aren't supported yet. Signed aws-chunked uploads are accepted, but their chunk signatures aren't checked. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3Objects"
       ],
@@ -575,6 +605,36 @@
         "TestAclErrors"
       ]
     },
+    "PutObjectLegalHold": {
+      "level": "partial",
+      "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockErrors"
+      ]
+    },
+    "PutObjectLockConfiguration": {
+      "level": "partial",
+      "gaps": "Event holds aren't supported yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockConfigurationErrors"
+      ]
+    },
+    "PutObjectRetention": {
+      "level": "partial",
+      "gaps": "Event holds aren't supported yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3ObjectLock"
+      ],
+      "errorTests": [
+        "TestObjectLockErrors"
+      ]
+    },
     "PutObjectTagging": {
       "level": "partial",
       "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -587,7 +647,7 @@
     },
     "PutPublicAccessBlock": {
       "level": "partial",
-      "gaps": "BlockPublicAcls and BlockPublicPolicy apply. IgnorePublicAcls and RestrictPublicBuckets are kept, but access isn't checked yet, so they change nothing. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "gaps": "BlockPublicAcls and BlockPublicPolicy apply. IgnorePublicAcls and RestrictPublicBuckets apply to the website endpoint. Other requests aren't checked for access yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
       "sdkTests": [
         "TestSDKS3BucketSettings"
       ],

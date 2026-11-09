@@ -124,8 +124,6 @@ func checkCreateBucket(in *gen.CreateBucketRequest) (ownership, acl string, err 
 		return "", "", s3Error("InvalidBucketAclWithObjectOwnership", http.StatusBadRequest, "Bucket cannot have ACLs set with ObjectOwnership's BucketOwnerEnforced setting")
 	case grants != "":
 		return "", "", awserr.Unsupported("Grant headers")
-	case in.ObjectLockEnabledForBucket != nil && *in.ObjectLockEnabledForBucket:
-		return "", "", awserr.Unsupported("Object Lock")
 	case in.BucketNamespace != "" && in.BucketNamespace != "global":
 		return "", "", awserr.Unsupported("Account regional bucket namespaces")
 	case cfg != nil && (cfg.Bucket != nil || cfg.Location != nil):
@@ -170,8 +168,13 @@ func (s *Service) CreateBucket(ctx context.Context, in *gen.CreateBucketRequest)
 		case errors.Is(err, sql.ErrNoRows) && publicACL:
 			return aclBlocked
 		case errors.Is(err, sql.ErrNoRows):
-			_, err = tx.ExecContext(ctx, `INSERT INTO buckets (name, account, region, location, created, ownership, acl, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-				in.Bucket, account, target, location, s.nowMillis(), ownership, acl, tagsJSON(tags))
+			// A bucket created with Object Lock is versioned, and stays so.
+			versioning, lock := "", ""
+			if in.ObjectLockEnabledForBucket != nil && *in.ObjectLockEnabledForBucket {
+				versioning, lock = versioningEnabled, `{"ObjectLockEnabled":"Enabled"}`
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO buckets (name, account, region, location, created, ownership, acl, tags, versioning, object_lock)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, in.Bucket, account, target, location, s.nowMillis(), ownership, acl, tagsJSON(tags), versioning, lock)
 			return err
 		case err != nil:
 			return err

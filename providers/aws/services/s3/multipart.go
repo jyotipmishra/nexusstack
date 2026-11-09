@@ -39,6 +39,8 @@ type storedSettings struct {
 	Headers                                     objectHeaders
 	Metadata                                    map[string]string
 	Tags                                        []gen.Tag
+	LockMode, LegalHold                         string    `json:",omitempty"`
+	LockUntil                                   time.Time `json:",omitzero"`
 }
 
 type multipartUpload struct {
@@ -71,7 +73,7 @@ func findUpload(ctx context.Context, q querier, bucket, key, id string) (multipa
 		return u, err
 	}
 	u.settings = settings{contentType: st.ContentType, storageClass: st.StorageClass, sse: st.SSE, kmsKey: st.KMSKey, acl: st.ACL,
-		headers: st.Headers, metadata: st.Metadata, tags: st.Tags}
+		headers: st.Headers, metadata: st.Metadata, tags: st.Tags, lock: objectLock{mode: st.LockMode, until: st.LockUntil, legalHold: st.LegalHold}}
 	return u, nil
 }
 
@@ -111,6 +113,7 @@ func (s *Service) CreateMultipartUpload(ctx context.Context, in *gen.CreateMulti
 		acl: in.ACL, grants: in.GrantFullControl + in.GrantRead + in.GrantReadACP + in.GrantWriteACP, storageClass: in.StorageClass,
 		sse: in.ServerSideEncryption, kmsKey: in.SSEKMSKeyId, sseCustomer: in.SSECustomerAlgorithm + in.SSECustomerKey, tagging: in.Tagging,
 		lockMode: in.ObjectLockMode, lockHold: in.ObjectLockLegalHoldStatus, lockUntil: in.ObjectLockRetainUntilDate, metadata: in.Metadata,
+		now: s.clock.Now(),
 	}
 	if err := firstError(checkKey(in.Key), checkWrite(b, opts)); err != nil {
 		return nil, err
@@ -122,7 +125,7 @@ func (s *Service) CreateMultipartUpload(ctx context.Context, in *gen.CreateMulti
 	st := settingsOf(b, opts, in.ContentType, objectHeaders{CacheControl: in.CacheControl, ContentDisposition: in.ContentDisposition,
 		ContentEncoding: in.ContentEncoding, ContentLanguage: in.ContentLanguage, Expires: in.Expires, WebsiteRedirectLocation: in.WebsiteRedirectLocation})
 	stored, _ := json.Marshal(storedSettings{ContentType: st.contentType, StorageClass: st.storageClass, SSE: st.sse, KMSKey: st.kmsKey, ACL: st.acl,
-		Headers: st.headers, Metadata: st.metadata, Tags: st.tags}) // Settings hold only strings.
+		Headers: st.headers, Metadata: st.metadata, Tags: st.tags, LockMode: st.lock.mode, LockUntil: st.lock.until, LegalHold: st.lock.legalHold}) // Settings hold only strings and a time.
 	id := rand.Text() + rand.Text()
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO uploads (id, bucket, key, initiated, settings, checksum_algorithm, checksum_type) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		id, in.Bucket, in.Key, s.nowMillis(), string(stored), algorithm, checksumType); err != nil {
@@ -375,7 +378,7 @@ func (s *Service) CompleteMultipartUpload(ctx context.Context, in *gen.CompleteM
 	}
 	o := object{bucket: in.Bucket, key: in.Key, version: nullVersion, etag: multipartETag(parts), modified: s.nowMillis(), parts: parts,
 		partCount: int32(len(parts)), contentType: u.settings.contentType, headers: u.settings.headers, metadata: u.settings.metadata,
-		storageClass: u.settings.storageClass, sse: u.settings.sse, kmsKey: u.settings.kmsKey, acl: u.settings.acl, tags: u.settings.tags,
+		storageClass: u.settings.storageClass, sse: u.settings.sse, kmsKey: u.settings.kmsKey, acl: u.settings.acl, tags: u.settings.tags, lock: u.settings.lock,
 		checksumAlgorithm: u.algorithm, checksumType: u.checksumType}
 	for _, p := range parts {
 		o.size += p.size

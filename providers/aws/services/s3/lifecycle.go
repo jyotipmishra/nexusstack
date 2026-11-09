@@ -373,6 +373,11 @@ func (s *Service) applyToKey(ctx context.Context, tx *sql.Tx, versions []object,
 				}
 			}
 		}
+		// Lifecycle rules never remove a version Object Lock protects.
+		if err := loadLock(ctx, tx, &v); err != nil {
+			return err
+		}
+		expire = expire && !v.lock.protects(now, false)
 		var err error
 		switch {
 		case expire:

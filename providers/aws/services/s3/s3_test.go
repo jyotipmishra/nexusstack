@@ -263,7 +263,6 @@ func TestCreateBucketValidation(t *testing.T) {
 		{"acl when enforced", gen.CreateBucketRequest{ACL: "public-read"}, "InvalidBucketAclWithObjectOwnership", 400},
 		{"grant when enforced", gen.CreateBucketRequest{GrantRead: "id=x"}, "InvalidBucketAclWithObjectOwnership", 400},
 		{"grant", gen.CreateBucketRequest{ObjectOwnership: "BucketOwnerPreferred", GrantWriteACP: "id=x"}, "NotImplemented", 501},
-		{"object lock", gen.CreateBucketRequest{ObjectLockEnabledForBucket: ptr(true)}, "NotImplemented", 501},
 		{"namespace", gen.CreateBucketRequest{BucketNamespace: "account-regional"}, "NotImplemented", 501},
 		{"directory bucket", gen.CreateBucketRequest{CreateBucketConfiguration: &gen.CreateBucketConfiguration{Bucket: &gen.BucketInfo{Type: "Directory"}}}, "NotImplemented", 501},
 		{"zone", gen.CreateBucketRequest{CreateBucketConfiguration: &gen.CreateBucketConfiguration{Location: &gen.LocationInfo{Type: "AvailabilityZone"}}}, "NotImplemented", 501},

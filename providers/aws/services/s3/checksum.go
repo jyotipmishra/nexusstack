@@ -115,11 +115,12 @@ func checkContentMD5(header string) (string, error) {
 	return header, nil
 }
 
-// requireChecksum fails a request that S3 requires to carry an integrity check: Content-MD5
-// or a checksum header.
+// requireChecksum fails a request that S3 requires to carry an integrity check: Content-MD5,
+// a checksum header or a checksum trailer.
 func requireChecksum(ctx context.Context, algorithm string) error {
 	headers := requestHeaders(ctx)
-	ok := headers.Get("Content-MD5") != "" || algorithm != ""
+	// A streamed upload can send its checksum as a trailer, which x-amz-trailer announces.
+	ok := headers.Get("Content-MD5") != "" || algorithm != "" || strings.HasPrefix(strings.ToLower(headers.Get("X-Amz-Trailer")), "x-amz-checksum-")
 	for name := range headers {
 		ok = ok || strings.HasPrefix(strings.ToLower(name), "x-amz-checksum-")
 	}

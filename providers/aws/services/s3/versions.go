@@ -115,6 +115,11 @@ func insertObject(ctx context.Context, tx *sql.Tx, o object) (object, error) {
 	if err != nil {
 		return o, err
 	}
+	if !o.lock.isZero() {
+		if err := saveLock(ctx, tx, o); err != nil {
+			return o, err
+		}
+	}
 	for _, p := range o.parts {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO object_parts (bucket, key, version, number, blob, size, etag, checksum) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			o.bucket, o.key, o.version, p.number, p.blob, p.size, p.etag, p.checksum); err != nil {
@@ -127,6 +132,9 @@ func insertObject(ctx context.Context, tx *sql.Tx, o object) (object, error) {
 // removeVersion deletes one version and its parts.
 func removeVersion(ctx context.Context, tx *sql.Tx, bucket, key, version string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM object_locks WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
 		return err
 	}
 	return deleteParts(ctx, tx, bucket, key, version)
@@ -154,11 +162,14 @@ func versionFor(versioning string) string {
 
 // PutBucketVersioning turns versioning on or suspends it.
 func (s *Service) PutBucketVersioning(ctx context.Context, in *gen.PutBucketVersioningRequest) (*gen.Unit, error) {
-	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
 		return nil, err
 	}
 	cfg := in.VersioningConfiguration
 	switch {
+	case b.objectLock != "" && cfg.Status == versioningSuspended:
+		return nil, s3Error("InvalidBucketState", http.StatusConflict, "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.")
 	case cfg.Status != versioningEnabled && cfg.Status != versioningSuspended:
 		return nil, malformedXML()
 	case cfg.MFADelete == "Enabled" || in.MFA != "":

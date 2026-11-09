@@ -739,3 +739,64 @@ func TestSDKS3Website(t *testing.T) {
 		t.Fatalf("%d %q", status, body)
 	}
 }
+
+func TestSDKS3ObjectLock(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("vault"), ObjectLockEnabledForBucket: aws.Bool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObjectLockConfiguration(ctx, &s3.PutObjectLockConfigurationInput{Bucket: aws.String("vault"), ObjectLockConfiguration: &s3types.ObjectLockConfiguration{
+		ObjectLockEnabled: s3types.ObjectLockEnabledEnabled,
+		Rule:              &s3types.ObjectLockRule{DefaultRetention: &s3types.DefaultRetention{Mode: s3types.ObjectLockRetentionModeGovernance, Days: aws.Int32(1)}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := c.GetObjectLockConfiguration(ctx, &s3.GetObjectLockConfigurationInput{Bucket: aws.String("vault")})
+	if err != nil || aws.ToInt32(lock.ObjectLockConfiguration.Rule.DefaultRetention.Days) != 1 {
+		t.Fatalf("%+v %v", lock, err)
+	}
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), Body: strings.NewReader("x"),
+		ObjectLockLegalHoldStatus: s3types.ObjectLockLegalHoldStatusOn, ChecksumAlgorithm: s3types.ChecksumAlgorithmCrc32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("vault"), Key: aws.String("record")})
+	if err != nil || head.ObjectLockMode != s3types.ObjectLockModeGovernance || head.ObjectLockLegalHoldStatus != s3types.ObjectLockLegalHoldStatusOn ||
+		head.ObjectLockRetainUntilDate == nil {
+		t.Fatalf("%+v %v", head, err)
+	}
+	retention, err := c.GetObjectRetention(ctx, &s3.GetObjectRetentionInput{Bucket: aws.String("vault"), Key: aws.String("record")})
+	if err != nil || retention.Retention.Mode != s3types.ObjectLockRetentionModeGovernance {
+		t.Fatalf("%+v %v", retention, err)
+	}
+	hold, err := c.GetObjectLegalHold(ctx, &s3.GetObjectLegalHoldInput{Bucket: aws.String("vault"), Key: aws.String("record")})
+	if err != nil || hold.LegalHold.Status != s3types.ObjectLockLegalHoldStatusOn {
+		t.Fatalf("%+v %v", hold, err)
+	}
+	// The legal hold stops deletion even with a bypass, until it's lifted.
+	_, err = c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), VersionId: put.VersionId, BypassGovernanceRetention: aws.Bool(true)})
+	wantAPICode(t, err, "AccessDenied")
+	if _, err := c.PutObjectLegalHold(ctx, &s3.PutObjectLegalHoldInput{Bucket: aws.String("vault"), Key: aws.String("record"),
+		LegalHold: &s3types.ObjectLockLegalHold{Status: s3types.ObjectLockLegalHoldStatusOff}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), VersionId: put.VersionId})
+	wantAPICode(t, err, "AccessDenied") // Governance retention still applies.
+	if _, err := c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), VersionId: put.VersionId,
+		BypassGovernanceRetention: aws.Bool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	until := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	again, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), Body: strings.NewReader("y"),
+		ObjectLockMode: s3types.ObjectLockModeCompliance, ObjectLockRetainUntilDate: &until, ChecksumAlgorithm: s3types.ChecksumAlgorithmCrc32})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.PutObjectRetention(ctx, &s3.PutObjectRetentionInput{Bucket: aws.String("vault"), Key: aws.String("record"), BypassGovernanceRetention: aws.Bool(true),
+		Retention: &s3types.ObjectLockRetention{Mode: s3types.ObjectLockRetentionModeGovernance, RetainUntilDate: &until}})
+	wantAPICode(t, err, "AccessDenied") // Compliance mode can't be weakened.
+	_, err = c.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("vault"), Key: aws.String("record"), VersionId: again.VersionId, BypassGovernanceRetention: aws.Bool(true)})
+	wantAPICode(t, err, "AccessDenied")
+}
