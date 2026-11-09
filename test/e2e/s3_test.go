@@ -550,3 +550,42 @@ func TestSDKS3BucketSettings(t *testing.T) {
 	_, err = c.GetPublicAccessBlock(ctx, &s3.GetPublicAccessBlockInput{Bucket: aws.String("vault")})
 	wantAPICode(t, err, "NoSuchPublicAccessBlockConfiguration")
 }
+
+func TestSDKS3Lifecycle(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("logs")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: aws.String("logs")})
+	wantAPICode(t, err, "NoSuchLifecycleConfiguration")
+	put, err := c.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{Bucket: aws.String("logs"), LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{
+		Rules: []s3types.LifecycleRule{
+			{ID: aws.String("expire-logs"), Status: s3types.ExpirationStatusEnabled, Filter: &s3types.LifecycleRuleFilter{Prefix: aws.String("app/")},
+				Expiration:                     &s3types.LifecycleExpiration{Days: aws.Int32(30)},
+				Transitions:                    []s3types.Transition{{Days: aws.Int32(7), StorageClass: s3types.TransitionStorageClassGlacierIr}},
+				AbortIncompleteMultipartUpload: &s3types.AbortIncompleteMultipartUpload{DaysAfterInitiation: aws.Int32(2)}},
+			{ID: aws.String("old-versions"), Status: s3types.ExpirationStatusEnabled, Filter: &s3types.LifecycleRuleFilter{},
+				NoncurrentVersionExpiration: &s3types.NoncurrentVersionExpiration{NoncurrentDays: aws.Int32(90), NewerNoncurrentVersions: aws.Int32(3)}},
+		},
+	}})
+	if err != nil || put.TransitionDefaultMinimumObjectSize != s3types.TransitionDefaultMinimumObjectSizeAllStorageClasses128k {
+		t.Fatalf("%+v %v", put, err)
+	}
+	got, err := c.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: aws.String("logs")})
+	if err != nil || len(got.Rules) != 2 || aws.ToInt32(got.Rules[0].Expiration.Days) != 30 || aws.ToString(got.Rules[0].Filter.Prefix) != "app/" ||
+		aws.ToInt32(got.Rules[1].NoncurrentVersionExpiration.NewerNoncurrentVersions) != 3 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	_, err = c.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{Bucket: aws.String("logs"), LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{
+		Rules: []s3types.LifecycleRule{{Status: s3types.ExpirationStatusEnabled, Filter: &s3types.LifecycleRuleFilter{},
+			Transitions: []s3types.Transition{{Days: aws.Int32(1), StorageClass: s3types.TransitionStorageClassStandardIa}}}},
+	}})
+	wantAPICode(t, err, "InvalidArgument")
+	if _, err := c.DeleteBucketLifecycle(ctx, &s3.DeleteBucketLifecycleInput{Bucket: aws.String("logs")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: aws.String("logs")})
+	wantAPICode(t, err, "NoSuchLifecycleConfiguration")
+}

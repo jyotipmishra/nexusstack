@@ -133,6 +133,9 @@ ALTER TABLE buckets ADD COLUMN sse_kms_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE buckets ADD COLUMN bucket_key INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE buckets ADD COLUMN blocked_encryption TEXT NOT NULL DEFAULT '';
 ALTER TABLE buckets ADD COLUMN public_access INTEGER NOT NULL DEFAULT 15;
+`, `
+ALTER TABLE buckets ADD COLUMN lifecycle TEXT NOT NULL DEFAULT '';
+ALTER TABLE buckets ADD COLUMN lifecycle_min_size TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json
@@ -180,8 +183,10 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, s.ops)
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)
+	k.Scheduler.Handle(lifecycleTimerKind, s.runLifecycle)
 	return store.InTx(ctx, db, func(tx *sql.Tx) error {
-		return scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: gcTimerKind, Key: "all", At: k.Clock.Now().Add(gcEvery), Every: gcEvery})
+		return errors.Join(scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: gcTimerKind, Key: "all", At: k.Clock.Now().Add(gcEvery), Every: gcEvery}),
+			scheduler.Ensure(ctx, tx, scheduler.Timer{Kind: lifecycleTimerKind, Key: "all", At: nextMidnight(k.Clock.Now().Add(time.Nanosecond)), Every: day}))
 	})
 }
 

@@ -127,6 +127,10 @@ check "put object with default encryption" aws s3api put-object --bucket photos 
 expect "default encryption applied" '.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == "alias/photos"'
 check "get-bucket-ownership-controls" aws s3api get-bucket-ownership-controls --bucket photos
 expect "owner enforced" '.OwnershipControls.Rules[0].ObjectOwnership == "BucketOwnerEnforced"'
+check "put-bucket-lifecycle-configuration" aws s3api put-bucket-lifecycle-configuration --bucket photos --lifecycle-configuration \
+	'{"Rules":[{"ID":"tmp","Status":"Enabled","Filter":{"Prefix":"tmp/"},"Expiration":{"Days":1},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
+check "get-bucket-lifecycle-configuration" aws s3api get-bucket-lifecycle-configuration --bucket photos
+expect "lifecycle rule" '.Rules[0].ID == "tmp" and .Rules[0].Expiration.Days == 1'
 check "put-bucket-policy" aws s3api put-bucket-policy --bucket photos --policy \
 	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos/*"}]}'
 check "get-bucket-policy" aws s3api get-bucket-policy --bucket photos
@@ -166,6 +170,7 @@ check "role survives" aws iam get-role --role-name app
 check "bucket tags survive" aws s3api get-bucket-tagging --bucket photos
 expect "bucket tag" '.TagSet[0].Value == "media"'
 check "bucket policy survives" aws s3api get-bucket-policy --bucket photos
+check "lifecycle survives" aws s3api get-bucket-lifecycle-configuration --bucket photos
 check "bucket encryption survives" aws s3api get-bucket-encryption --bucket photos
 expect "kms default" '.ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm == "aws:kms"'
 check "delete-bucket-policy" aws s3api delete-bucket-policy --bucket photos

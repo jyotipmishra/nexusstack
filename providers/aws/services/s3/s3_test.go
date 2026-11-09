@@ -429,7 +429,7 @@ func TestBucketDatabaseFailuresAreReported(t *testing.T) {
 	wantInternal(t, err)
 
 	// A row that can't be read fails the listing.
-	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private', '[]', '', '', '', 'AES256', '', 0, '', 15)`)
+	e.sabotage(t, `DROP TRIGGER no_insert; INSERT INTO buckets (name, account, region, location, created, ownership, acl) VALUES ('zz', '`+account+`', 'us-east-1', '', 'not a number', 'BucketOwnerEnforced', 'private')`)
 	_, err = e.s.ListBuckets(e.ctx, &gen.ListBucketsRequest{})
 	wantInternal(t, err)
 
