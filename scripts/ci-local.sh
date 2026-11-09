@@ -9,6 +9,8 @@
 #   ALL=1          mutation-test and fuzz every group, as the nightly run does
 #   FUZZTIME=<d>   how long to fuzz each target (20s, as on pull requests)
 #   NO_DOCKER=1    skip the Docker image check, which needs Docker running
+#   QUICK=1        skip mutation testing and fuzzing, the slow checks, while building a
+#                  batch of changes. Run without it before pushing: CI runs them.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -33,6 +35,9 @@ fi
 plan=$(./scripts/group.sh plan)
 mutation=$(echo "$plan" | jq -r '[.mutation[].group] | unique | .[]')
 fuzz=$(echo "$plan" | jq -r '.fuzz[]')
+if [ -n "${QUICK:-}" ]; then
+	mutation='' fuzz=''
+fi
 
 step "Formatting and go vet"
 make lint || fail "formatting or go vet"
@@ -90,3 +95,6 @@ else
 fi
 
 printf '\nAll local checks passed in %s minutes.\n' $((($(date +%s) - started + 59) / 60))
+if [ -n "${QUICK:-}" ]; then
+	printf 'Mutation testing and fuzzing were skipped, as QUICK asked. Run make ci before pushing.\n'
+fi
