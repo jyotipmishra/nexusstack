@@ -156,6 +156,15 @@ CREATE TABLE object_locks (
 ) WITHOUT ROWID;
 `, events.Migration + `
 ALTER TABLE buckets ADD COLUMN notification TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE buckets ADD COLUMN replication TEXT NOT NULL DEFAULT '';
+CREATE TABLE object_replication (
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL,
+	status TEXT NOT NULL,
+	PRIMARY KEY (bucket, key, version)
+) WITHOUT ROWID;
 `}
 
 //go:embed conformance.json
@@ -205,6 +214,7 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	}
 	s.ops, s.bus = gen.Operations(s), k.Events
 	k.Events.Register(db)
+	k.Events.Subscribe("s3-replication", ReplicationEvent, s.replicate)
 	s.db, s.clock, s.blobs, s.router = db, k.Clock, k.Blobs, restxml.NewRouter(gen.XMLNamespace, s.ops)
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(gcTimerKind, s.collectBlobs)
@@ -382,6 +392,8 @@ type bucket struct {
 	publicAccess int
 	// objectLock is the bucket's Object Lock configuration as JSON, or "" if it's off.
 	objectLock string
+	// replication is the bucket's replication configuration as JSON, or "" if it has none.
+	replication string
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -409,8 +421,8 @@ func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, an
 // lookupBucket reads a bucket's settings without checking who's asking.
 func (s *Service) lookupBucket(ctx context.Context, name string) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access, object_lock FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess, &b.objectLock)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access, object_lock, replication FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess, &b.objectLock, &b.replication)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}

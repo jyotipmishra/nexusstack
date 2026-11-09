@@ -196,6 +196,26 @@ check "receive the notifications" sh -c "for i in 1 2 3 4 5; do aws --endpoint-u
 printf '%s' "$out" | grep -q 'ObjectCreated:Put' && printf '%s' "$out" | grep -q 'inbox/new.txt' || { printf 'FAIL  notification:\n%s\n' "$out" >&2; exit 1; }
 check "delete-queue for events" aws sqs delete-queue --queue-url "$events_queue"
 
+echo "S3 replication"
+# The loops don't use $name, which check sets.
+for bucket in primary backup; do
+	check "create-bucket $bucket" aws s3api create-bucket --bucket "$bucket"
+	check "versioning $bucket" aws s3api put-bucket-versioning --bucket "$bucket" --versioning-configuration Status=Enabled
+done
+check "put-bucket-replication" aws s3api put-bucket-replication --bucket primary --replication-configuration \
+	'{"Role":"arn:aws:iam::000000000000:role/replication","Rules":[{"Status":"Enabled","Priority":1,"Filter":{},"DeleteMarkerReplication":{"Status":"Disabled"},"Destination":{"Bucket":"arn:aws:s3:::backup"}}]}'
+check "put object to replicate" aws s3api put-object --bucket primary --key doc.txt --body "$work/cat.txt"
+replicated=$(printf '%s' "$out" | jq -r .VersionId)
+# Replication is asynchronous, so the replica appears shortly after.
+check "replica arrives" sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do aws --endpoint-url http://localhost:4750 --output json s3api head-object --bucket backup --key doc.txt && exit 0; sleep 0.5; done; exit 1"
+expect "same version, marked as a replica" '.VersionId == "'"$replicated"'" and .ReplicationStatus == "REPLICA"'
+for bucket in primary backup; do
+	check "list $bucket versions" aws s3api list-object-versions --bucket "$bucket"
+	printf '%s' "$out" | jq -c '{Objects: [(.Versions // [])[], (.DeleteMarkers // [])[] | {Key, VersionId}], Quiet: true}' >"$work/delete.json"
+	check "empty $bucket" aws s3api delete-objects --bucket "$bucket" --delete "file://$work/delete.json"
+	check "delete-bucket $bucket" aws s3api delete-bucket --bucket "$bucket"
+done
+
 echo "S3 Object Lock"
 check "create-bucket with Object Lock" aws s3api create-bucket --bucket vault --object-lock-enabled-for-bucket
 check "put object under legal hold" aws s3api put-object --bucket vault --key record.txt --body "$work/cat.txt" --object-lock-legal-hold-status ON

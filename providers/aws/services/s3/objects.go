@@ -78,6 +78,8 @@ type object struct {
 	// lock is the version's Object Lock state, kept apart from the object's row. Writes
 	// save it, and reads that need it load it.
 	lock objectLock
+	// replication is the version's replication status, kept apart like its lock.
+	replication string
 }
 
 // part is one part of a multipart object or upload, stored as its own blob.
@@ -434,7 +436,7 @@ func (s *Service) save(ctx context.Context, o object, c writeConditions, event s
 // object replaces the null version. With it, the new one is added. The bucket's
 // notifications hear of it as the event named.
 func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeConditions, event string) (object, error) {
-	versioning, err := bucketVersioning(ctx, tx, o.bucket)
+	versioning, replication, err := bucketVersioning(ctx, tx, o.bucket)
 	if err != nil {
 		return o, err
 	}
@@ -450,7 +452,7 @@ func (s *Service) saveTx(ctx context.Context, tx *sql.Tx, o object, c writeCondi
 	o, err = insertObject(ctx, tx, o)
 	o.reported = reportedVersion(versioning, o.version)
 	if err == nil {
-		err = s.notify(ctx, tx, event, o)
+		err = firstError(s.notify(ctx, tx, event, o), s.queueReplication(ctx, tx, replication, o))
 	}
 	return o, err
 }
@@ -691,7 +693,7 @@ func (s *Service) readObject(ctx context.Context, bucketName, key, version, expe
 	if err := c.check(o); err != nil {
 		return o, byteRange{}, err
 	}
-	if err := firstError(loadParts(ctx, s.db, &o), loadLock(ctx, s.db, &o)); err != nil {
+	if err := firstError(loadParts(ctx, s.db, &o), loadLock(ctx, s.db, &o), loadReplication(ctx, s.db, &o)); err != nil {
 		return o, byteRange{}, err
 	}
 	r, err := chooseRange(o, rangeHeader, part)
@@ -753,6 +755,7 @@ func (s *Service) GetObject(ctx context.Context, in *gen.GetObjectRequest) (*gen
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
+	out.ReplicationStatus = o.replication
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -784,6 +787,7 @@ func (s *Service) HeadObject(ctx context.Context, in *gen.HeadObjectRequest) (*g
 		Expires:            expiresOverride(in.ResponseExpires, o.headers.Expires),
 	}
 	out.ObjectLockMode, out.ObjectLockRetainUntilDate, out.ObjectLockLegalHoldStatus = o.lock.headers()
+	out.ReplicationStatus = o.replication
 	if in.PartNumber != nil {
 		out.PartsCount = partsCount(o)
 	}
@@ -834,7 +838,7 @@ type deletion struct {
 // Otherwise, without versioning the object is removed, and with it a delete marker becomes
 // the latest version, replacing the null version when versioning is suspended.
 func (s *Service) deleteObject(ctx context.Context, tx *sql.Tx, bucket, key, version string, c deleteConditions) (deletion, error) {
-	versioning, err := bucketVersioning(ctx, tx, bucket)
+	versioning, replication, err := bucketVersioning(ctx, tx, bucket)
 	if err != nil {
 		return deletion{}, err
 	}
@@ -880,7 +884,7 @@ func (s *Service) deleteObject(ctx context.Context, tx *sql.Tx, bucket, key, ver
 	marker, err := insertObject(ctx, tx, object{bucket: bucket, key: key, version: versionFor(versioning), deleteMarker: true, modified: s.nowMillis(),
 		headers: objectHeaders{}, metadata: map[string]string{}})
 	if err == nil {
-		err = s.notify(ctx, tx, event+"DeleteMarkerCreated", marker)
+		err = firstError(s.notify(ctx, tx, event+"DeleteMarkerCreated", marker), s.queueReplication(ctx, tx, replication, marker))
 	}
 	return deletion{version: marker.version, marker: true}, err
 }

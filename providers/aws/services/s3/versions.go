@@ -137,18 +137,20 @@ func removeVersion(ctx context.Context, tx *sql.Tx, bucket, key, version string)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM object_locks WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM object_replication WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
+		return err
+	}
 	return deleteParts(ctx, tx, bucket, key, version)
 }
 
-// bucketVersioning reads a bucket's versioning state within a transaction, failing if the
-// bucket has gone, as it can while an upload's contents arrive.
-func bucketVersioning(ctx context.Context, tx *sql.Tx, name string) (string, error) {
-	var versioning string
-	err := tx.QueryRowContext(ctx, `SELECT versioning FROM buckets WHERE name = ?`, name).Scan(&versioning)
+// bucketVersioning reads a bucket's versioning state and replication configuration within
+// a transaction, failing if the bucket has gone, as it can while an upload's contents arrive.
+func bucketVersioning(ctx context.Context, tx *sql.Tx, name string) (versioning, replication string, err error) {
+	err = tx.QueryRowContext(ctx, `SELECT versioning, replication FROM buckets WHERE name = ?`, name).Scan(&versioning, &replication)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", noSuchBucket(name)
+		return "", "", noSuchBucket(name)
 	}
-	return versioning, err
+	return versioning, replication, err
 }
 
 // versionFor is the version ID a new write gets: a new one when versioning is on, and the
@@ -170,6 +172,8 @@ func (s *Service) PutBucketVersioning(ctx context.Context, in *gen.PutBucketVers
 	switch {
 	case b.objectLock != "" && cfg.Status == versioningSuspended:
 		return nil, s3Error("InvalidBucketState", http.StatusConflict, "An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.")
+	case cfg.Status == versioningSuspended && b.replication != "":
+		return nil, s3Error("InvalidBucketState", http.StatusConflict, "A replication configuration is present on this bucket, so the versioning state cannot be changed.")
 	case cfg.Status != versioningEnabled && cfg.Status != versioningSuspended:
 		return nil, malformedXML()
 	case cfg.MFADelete == "Enabled" || in.MFA != "":

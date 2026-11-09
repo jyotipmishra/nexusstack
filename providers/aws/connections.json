@@ -1,5 +1,6 @@
 {
   "connections": {
+    "s3-replication": "TestSDKS3Replication",
     "sqs-queue-messages": "TestSDKS3Notifications"
   }
 }

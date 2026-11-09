@@ -852,3 +852,58 @@ func TestSDKS3Notifications(t *testing.T) {
 		t.Fatalf("%q", bodies)
 	}
 }
+
+func TestSDKS3Replication(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	for _, name := range []string{"primary", "backup"} {
+		if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(name)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{Bucket: aws.String(name),
+			VersioningConfiguration: &s3types.VersioningConfiguration{Status: s3types.BucketVersioningStatusEnabled}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{Bucket: aws.String("primary"), ReplicationConfiguration: &s3types.ReplicationConfiguration{
+		Role: aws.String("arn:aws:iam::000000000000:role/replication"),
+		Rules: []s3types.ReplicationRule{{ID: aws.String("all"), Status: s3types.ReplicationRuleStatusEnabled, Priority: aws.Int32(1),
+			Filter:                  &s3types.ReplicationRuleFilter{Prefix: aws.String("")},
+			DeleteMarkerReplication: &s3types.DeleteMarkerReplication{Status: s3types.DeleteMarkerReplicationStatusEnabled},
+			Destination:             &s3types.Destination{Bucket: aws.String("arn:aws:s3:::backup")}}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetBucketReplication(ctx, &s3.GetBucketReplicationInput{Bucket: aws.String("primary")})
+	if err != nil || aws.ToString(got.ReplicationConfiguration.Rules[0].ID) != "all" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("primary"), Key: aws.String("doc.txt"), Body: strings.NewReader("copy me")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replication is asynchronous: the event bus copies the version shortly after.
+	var replica *s3.GetObjectOutput
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if replica, err = c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String("backup"), Key: aws.String("doc.txt")}); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(replica.Body)
+	if string(data) != "copy me" || aws.ToString(replica.VersionId) != aws.ToString(put.VersionId) || replica.ReplicationStatus != s3types.ReplicationStatusReplica {
+		t.Fatalf("%q %+v", data, replica)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("primary"), Key: aws.String("doc.txt")})
+	if err != nil || head.ReplicationStatus != s3types.ReplicationStatusCompleted {
+		t.Fatalf("%+v %v", head, err)
+	}
+	if _, err := c.DeleteBucketReplication(ctx, &s3.DeleteBucketReplicationInput{Bucket: aws.String("primary")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetBucketReplication(ctx, &s3.GetBucketReplicationInput{Bucket: aws.String("primary")})
+	wantAPICode(t, err, "ReplicationConfigurationNotFoundError")
+}
