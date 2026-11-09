@@ -123,6 +123,8 @@ ALTER TABLE buckets ADD COLUMN versioning TEXT NOT NULL DEFAULT '';
 ALTER TABLE objects ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE objects ADD COLUMN delete_marker INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX objects_by_seq ON objects (bucket, key, seq);
+`, `
+ALTER TABLE buckets ADD COLUMN policy TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json

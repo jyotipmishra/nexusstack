@@ -404,3 +404,33 @@ func TestSDKS3Tagging(t *testing.T) {
 	_, err = c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String("tagged"), Key: aws.String("missing")})
 	wantAPICode(t, err, "NoSuchKey")
 }
+
+func TestSDKS3BucketPolicy(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("site")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := c.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: aws.String("site")})
+	wantAPICode(t, err, "NoSuchBucketPolicy")
+	doc := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::site/*"}]}`
+	if _, err := c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("site"), Policy: aws.String(doc)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.GetBucketPolicy(ctx, &s3.GetBucketPolicyInput{Bucket: aws.String("site")})
+	if err != nil || aws.ToString(got.Policy) != doc {
+		t.Fatalf("%+v %v", got, err)
+	}
+	status, err := c.GetBucketPolicyStatus(ctx, &s3.GetBucketPolicyStatusInput{Bucket: aws.String("site")})
+	if err != nil || !aws.ToBool(status.PolicyStatus.IsPublic) {
+		t.Fatalf("%+v %v", status, err)
+	}
+	_, err = c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String("site"), Policy: aws.String(strings.ReplaceAll(doc, "site/*", "other/*"))})
+	wantAPICode(t, err, "MalformedPolicy")
+	if _, err := c.DeleteBucketPolicy(ctx, &s3.DeleteBucketPolicyInput{Bucket: aws.String("site")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetBucketPolicyStatus(ctx, &s3.GetBucketPolicyStatusInput{Bucket: aws.String("site")})
+	wantAPICode(t, err, "NoSuchBucketPolicy")
+}

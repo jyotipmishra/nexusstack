@@ -61,6 +61,16 @@
         "TestBucketNotEmpty"
       ]
     },
+    "DeleteBucketPolicy": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketPolicy"
+      ],
+      "errorTests": [
+        "TestBucketPolicyErrors"
+      ]
+    },
     "DeleteBucketTagging": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -109,6 +119,26 @@
       ],
       "errorTests": [
         "TestBucketAccess"
+      ]
+    },
+    "GetBucketPolicy": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketPolicy"
+      ],
+      "errorTests": [
+        "TestBucketPolicyErrors"
+      ]
+    },
+    "GetBucketPolicyStatus": {
+      "level": "partial",
+      "gaps": "Block Public Access settings aren't taken into account yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketPolicy"
+      ],
+      "errorTests": [
+        "TestBucketPolicyErrors"
       ]
     },
     "GetBucketTagging": {
@@ -231,6 +261,16 @@
       ],
       "errorTests": [
         "TestListParts"
+      ]
+    },
+    "PutBucketPolicy": {
+      "level": "partial",
+      "gaps": "The policy is validated and kept, but requests aren't checked against it yet. Block Public Access settings don't apply yet. The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3BucketPolicy"
+      ],
+      "errorTests": [
+        "TestBucketPolicyErrors"
       ]
     },
     "PutBucketTagging": {

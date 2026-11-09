@@ -118,6 +118,13 @@ check "delete-object-tagging" aws s3api delete-object-tagging --bucket photos --
 check "get-object-tagging after delete" aws s3api get-object-tagging --bucket photos --key cat.txt
 expect "no object tags" '(.TagSet // []) == []'
 
+check "put-bucket-policy" aws s3api put-bucket-policy --bucket photos --policy \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::photos/*"}]}'
+check "get-bucket-policy" aws s3api get-bucket-policy --bucket photos
+expect "policy" '.Policy | fromjson | .Statement[0].Resource == "arn:aws:s3:::photos/*"'
+check "get-bucket-policy-status" aws s3api get-bucket-policy-status --bucket photos
+expect "public policy" '.PolicyStatus.IsPublic == true'
+
 check "put-bucket-versioning" aws s3api put-bucket-versioning --bucket photos --versioning-configuration Status=Enabled
 check "put version 1" aws s3api put-object --bucket photos --key notes.txt --body "$work/cat.txt"
 first=$(printf '%s' "$out" | jq -r .VersionId)
@@ -140,6 +147,8 @@ check "queue survives" aws sqs get-queue-url --queue-name orders
 check "role survives" aws iam get-role --role-name app
 check "bucket tags survive" aws s3api get-bucket-tagging --bucket photos
 expect "bucket tag" '.TagSet[0].Value == "media"'
+check "bucket policy survives" aws s3api get-bucket-policy --bucket photos
+check "delete-bucket-policy" aws s3api delete-bucket-policy --bucket photos
 
 echo "Clean up"
 check "rm recursive" aws s3 rm s3://photos --recursive
