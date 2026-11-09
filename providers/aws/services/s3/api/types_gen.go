@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/xml"
 	"io"
 	"time"
 )
@@ -1341,6 +1342,16 @@ type Grantee struct {
 	ID           string `json:"ID,omitempty" xml:"ID,omitempty"`
 	Type         string `json:"Type" xml:"http://www.w3.org/2001/XMLSchema-instance type,attr,omitempty"`
 	URI          string `json:"URI,omitempty" xml:"URI,omitempty"`
+}
+
+// MarshalXML writes Grantee's prefixed attributes with the prefixes clients expect.
+func (v Grantee) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	type plain Grantee
+	p := plain(v)
+	start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: "xmlns:xsi"}, Value: "http://www.w3.org/2001/XMLSchema-instance"})
+	start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: "xsi:type"}, Value: p.Type})
+	p.Type = ""
+	return e.EncodeElement(p, start)
 }
 
 // HeadBucketOutput is the Smithy shape com.amazonaws.s3#HeadBucketOutput.

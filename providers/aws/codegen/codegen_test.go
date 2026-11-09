@@ -256,6 +256,9 @@ func TestUnsupportedShapesFailClearly(t *testing.T) {
 		"rest prefix": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"GET","uri":"/"}}},
 "a.b#S":{"type":"string"},
 "a.b#In":{"type":"structure","members":{"t":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"zz:type"}}}}`), `unknown XML prefix "zz"`},
+		"rest prefixed number": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"},"traits":{"smithy.api#http":{"method":"GET","uri":"/"}}},
+"a.b#N":{"type":"integer"},
+"a.b#In":{"type":"structure","members":{"t":{"target":"a.b#N","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:type"}}}}`), "prefixed XML attribute t must be a string"},
 		"rest no http": {restModel(`"a.b#Op":{"type":"operation","input":{"target":"a.b#In"},"output":{"target":"smithy.api#Unit"}},
 "a.b#In":{"type":"structure","members":{}}`), "http trait"},
 	} {
@@ -291,7 +294,8 @@ func TestRestXMLBindings(t *testing.T) {
 "a.b#Names":{"type":"list","member":{"target":"a.b#S","traits":{"smithy.api#xmlName":"Name"}}},
 "a.b#Tags":{"type":"structure","members":{"names":{"target":"a.b#Names"},"flat":{"target":"a.b#Names","traits":{"smithy.api#xmlFlattened":{}}},
   "who":{"target":"a.b#S","traits":{"smithy.api#required":{}}},"kind":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:type"}},
-  "plain":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{}}}},"traits":{"smithy.api#xmlName":"Tagging"}},
+  "plain":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{}}},
+  "role":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:role","smithy.api#required":{}}}},"traits":{"smithy.api#xmlName":"Tagging"}},
 "a.b#Other":{"type":"structure","members":{"v":{"target":"a.b#S"}}},
 "a.b#GetIn":{"type":"structure","members":{
   "Bucket":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
@@ -334,6 +338,11 @@ func TestRestXMLBindings(t *testing.T) {
 	}
 	types := strings.Join(strings.Fields(string(files["types_gen.go"])), " ")
 	for _, want := range []string{
+		// The xsi prefix is declared once, a required attribute is always written, and an
+		// optional one only when set.
+		`func (v Tags) MarshalXML(e *xml.Encoder, start xml.StartElement) error {`,
+		`start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: "xmlns:xsi"}, Value: "http://www.w3.org/2001/XMLSchema-instance"}) if p.Kind != "" {`,
+		`start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: "xsi:role"}, Value: p.Role}) p.Role = "" return e.EncodeElement(p, start) }`,
 		"Bucket string `json:\"Bucket\" http:\"label=Bucket\" xml:\"-\"`",
 		"Max *int32 `json:\"max,omitempty\" http:\"query=max-keys\" xml:\"-\"`",
 		"Since *time.Time `json:\"since,omitempty\" http:\"header=If-Modified-Since,format=http-date\" xml:\"-\"`",

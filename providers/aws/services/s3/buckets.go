@@ -34,7 +34,7 @@ var (
 	reservedPrefixes = []string{"xn--", "sthree-", "amzn-s3-demo-"}
 	reservedSuffixes = []string{"-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"}
 	ownerships       = []string{"BucketOwnerEnforced", "BucketOwnerPreferred", "ObjectWriter"}
-	bucketACLs       = []string{"private", "public-read", "public-read-write", "authenticated-read"}
+	bucketACLs       = []string{"private", "public-read", "public-read-write", "authenticated-read", "log-delivery-write"}
 )
 
 // checkBucketName applies the general purpose bucket naming rules.

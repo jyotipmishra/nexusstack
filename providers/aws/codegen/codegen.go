@@ -59,6 +59,7 @@ type gen struct {
 	usesJSONTime bool   // The types use awsjson.Time.
 	usesQueryPkg bool
 	usesIO       bool // The types use io.ReadCloser for streams.
+	usesXML      bool // The types write prefixed XML attributes themselves.
 	service      shape
 	id           string
 	ops          []string
@@ -407,6 +408,7 @@ func (g *gen) types() (string, error) {
 	b.WriteString("// Unit is an empty input or output.\ntype Unit struct{}\n\n")
 	for _, id := range g.structs {
 		fmt.Fprintf(&b, "// %s is the Smithy shape %s.\ntype %s struct {\n", short(id), id, short(id))
+		var prefixed []string
 		for _, name := range sortedKeys(g.m.Shapes[id].Members) {
 			m := g.m.Shapes[id].Members[name]
 			typ, err := g.goType(m.Target, true)
@@ -424,8 +426,14 @@ func (g *gen) types() (string, error) {
 				tags = "json:" + strconv.Quote(name+",omitzero")
 			}
 			fmt.Fprintf(&b, "%s %s `%s`\n", export(name), typ, tags)
+			if g.protocol == "restxml" && hasTrait(shape{Traits: m.Traits}, "smithy.api#xmlAttribute") && strings.Contains(wireName(name, m), ":") {
+				prefixed = append(prefixed, name)
+			}
 		}
 		b.WriteString("}\n\n")
+		if err := g.prefixedMarshaler(&b, id, prefixed); err != nil {
+			return "", err
+		}
 	}
 	var imports []string
 	if g.usesTime {
@@ -440,11 +448,51 @@ func (g *gen) types() (string, error) {
 	if g.usesIO {
 		imports = append([]string{"\"io\""}, imports...)
 	}
+	if g.usesXML {
+		imports = append([]string{"\"encoding/xml\""}, imports...)
+	}
 	block := ""
 	if len(imports) > 0 {
 		block = "import (\n" + strings.Join(imports, "\n") + "\n)\n\n"
 	}
 	return header(g.pkg) + block + b.String(), nil
+}
+
+// prefixedMarshaler writes a MarshalXML method for a struct with prefixed XML attributes,
+// such as S3's xsi:type. encoding/xml names a namespace's prefix itself, as
+// _XMLSchema-instance, and clients look for the prefix the model uses, so the method
+// declares that prefix and writes each attribute under it. Reading needs nothing extra,
+// because encoding/xml resolves a declared prefix to its namespace.
+func (g *gen) prefixedMarshaler(b *strings.Builder, id string, members []string) error {
+	if len(members) == 0 {
+		return nil
+	}
+	g.usesXML = true
+	name := short(id)
+	fmt.Fprintf(b, "// MarshalXML writes %s's prefixed attributes with the prefixes clients expect.\n", name)
+	fmt.Fprintf(b, "func (v %s) MarshalXML(e *xml.Encoder, start xml.StartElement) error {\ntype plain %s\np := plain(v)\n", name, name)
+	declared := map[string]bool{}
+	for _, member := range members {
+		m := g.m.Shapes[id].Members[member]
+		if t := g.m.Shapes[m.Target].Type; t != "string" && t != "enum" {
+			return fmt.Errorf("%s: prefixed XML attribute %s must be a string", id, member)
+		}
+		wire := wireName(member, m)
+		prefix, _, _ := strings.Cut(wire, ":")
+		if !declared[prefix] {
+			declared[prefix] = true
+			fmt.Fprintf(b, "start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: %q}, Value: %q})\n", "xmlns:"+prefix, xmlPrefixes[prefix])
+		}
+		field := export(member)
+		if _, required := m.Traits[traitRequired]; required {
+			fmt.Fprintf(b, "start.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: %q}, Value: p.%s})\n", wire, field)
+		} else {
+			fmt.Fprintf(b, "if p.%s != \"\" {\nstart.Attr = append(start.Attr, xml.Attr{Name: xml.Name{Local: %q}, Value: p.%s})\n}\n", field, wire, field)
+		}
+		fmt.Fprintf(b, "p.%s = \"\"\n", field)
+	}
+	b.WriteString("return e.EncodeElement(p, start)\n}\n\n")
+	return nil
 }
 
 func outputType(s shape) string {

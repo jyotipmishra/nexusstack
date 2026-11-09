@@ -110,7 +110,7 @@ func (s *Service) PutBucketOwnershipControls(ctx context.Context, in *gen.PutBuc
 	switch {
 	case len(rules) != 1 || !slices.Contains(ownerships, rules[0].ObjectOwnership):
 		return nil, malformedXML()
-	case rules[0].ObjectOwnership == defaultOwnership && b.acl != defaultACL:
+	case rules[0].ObjectOwnership == defaultOwnership && !ownerOnly(grantsOf(b.acl, canonicalID(b.account)), canonicalID(b.account)):
 		return nil, s3Error("InvalidBucketAclWithObjectOwnership", http.StatusBadRequest, "Bucket cannot have ACLs set with ObjectOwnership's BucketOwnerEnforced setting")
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE buckets SET ownership = ? WHERE name = ?`, rules[0].ObjectOwnership, in.Bucket)

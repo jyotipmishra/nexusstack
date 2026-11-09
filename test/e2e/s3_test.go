@@ -589,3 +589,50 @@ func TestSDKS3Lifecycle(t *testing.T) {
 	_, err = c.GetBucketLifecycleConfiguration(ctx, &s3.GetBucketLifecycleConfigurationInput{Bucket: aws.String("logs")})
 	wantAPICode(t, err, "NoSuchLifecycleConfiguration")
 }
+
+func TestSDKS3Acl(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("shared"), ObjectOwnership: s3types.ObjectOwnershipObjectWriter}); err != nil {
+		t.Fatal(err)
+	}
+	acl, err := c.GetBucketAcl(ctx, &s3.GetBucketAclInput{Bucket: aws.String("shared")})
+	if err != nil || len(acl.Grants) != 1 || acl.Grants[0].Permission != s3types.PermissionFullControl ||
+		acl.Grants[0].Grantee.Type != s3types.TypeCanonicalUser || aws.ToString(acl.Grants[0].Grantee.ID) != aws.ToString(acl.Owner.ID) {
+		t.Fatalf("%+v %v", acl, err)
+	}
+	owner := aws.ToString(acl.Owner.ID)
+	_, err = c.PutBucketAcl(ctx, &s3.PutBucketAclInput{Bucket: aws.String("shared"), ACL: s3types.BucketCannedACLPublicRead})
+	wantAPICode(t, err, "AccessDenied") // The public access block is on.
+	if _, err := c.DeletePublicAccessBlock(ctx, &s3.DeletePublicAccessBlockInput{Bucket: aws.String("shared")}); err != nil {
+		t.Fatal(err)
+	}
+	// An ACL sent as XML, with each grantee's xsi:type.
+	if _, err := c.PutBucketAcl(ctx, &s3.PutBucketAclInput{Bucket: aws.String("shared"), AccessControlPolicy: &s3types.AccessControlPolicy{
+		Owner: &s3types.Owner{ID: aws.String(owner)},
+		Grants: []s3types.Grant{
+			{Grantee: &s3types.Grantee{Type: s3types.TypeCanonicalUser, ID: aws.String(owner)}, Permission: s3types.PermissionFullControl},
+			{Grantee: &s3types.Grantee{Type: s3types.TypeGroup, URI: aws.String("http://acs.amazonaws.com/groups/global/AllUsers")}, Permission: s3types.PermissionRead},
+		},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	acl, err = c.GetBucketAcl(ctx, &s3.GetBucketAclInput{Bucket: aws.String("shared")})
+	if err != nil || len(acl.Grants) != 2 || acl.Grants[1].Grantee.Type != s3types.TypeGroup || acl.Grants[1].Permission != s3types.PermissionRead {
+		t.Fatalf("%+v %v", acl, err)
+	}
+
+	if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("shared"), Key: aws.String("k"), Body: strings.NewReader("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObjectAcl(ctx, &s3.PutObjectAclInput{Bucket: aws.String("shared"), Key: aws.String("k"), GrantRead: aws.String(`uri="http://acs.amazonaws.com/groups/global/AuthenticatedUsers"`)}); err != nil {
+		t.Fatal(err)
+	}
+	objACL, err := c.GetObjectAcl(ctx, &s3.GetObjectAclInput{Bucket: aws.String("shared"), Key: aws.String("k")})
+	if err != nil || len(objACL.Grants) != 1 || aws.ToString(objACL.Grants[0].Grantee.URI) != "http://acs.amazonaws.com/groups/global/AuthenticatedUsers" {
+		t.Fatalf("%+v %v", objACL, err)
+	}
+	_, err = c.PutObjectAcl(ctx, &s3.PutObjectAclInput{Bucket: aws.String("shared"), Key: aws.String("k"), GrantRead: aws.String(`id="not-an-id"`)})
+	wantAPICode(t, err, "InvalidArgument")
+}

@@ -127,6 +127,11 @@ check "put object with default encryption" aws s3api put-object --bucket photos 
 expect "default encryption applied" '.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == "alias/photos"'
 check "get-bucket-ownership-controls" aws s3api get-bucket-ownership-controls --bucket photos
 expect "owner enforced" '.OwnershipControls.Rules[0].ObjectOwnership == "BucketOwnerEnforced"'
+check "get-bucket-acl" aws s3api get-bucket-acl --bucket photos
+expect "owner has full control" '(.Grants | length == 1) and .Grants[0].Permission == "FULL_CONTROL" and .Grants[0].Grantee.Type == "CanonicalUser"'
+check "put-object-acl" aws s3api put-object-acl --bucket photos --key cat.txt --acl bucket-owner-full-control
+check "get-object-acl" aws s3api get-object-acl --bucket photos --key cat.txt
+expect "object owner" '.Grants[0].Grantee.ID == .Owner.ID'
 check "put-bucket-lifecycle-configuration" aws s3api put-bucket-lifecycle-configuration --bucket photos --lifecycle-configuration \
 	'{"Rules":[{"ID":"tmp","Status":"Enabled","Filter":{"Prefix":"tmp/"},"Expiration":{"Days":1},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
 check "get-bucket-lifecycle-configuration" aws s3api get-bucket-lifecycle-configuration --bucket photos
