@@ -137,9 +137,68 @@ func TestSDKSeesTypedErrors(t *testing.T) {
 func TestUnimplementedOperationFailsClearly(t *testing.T) {
 	nx := nexustest.Start(t)
 	c, ctx := client(nx.Endpoint), context.Background()
-	_, err := c.ListQueueTags(ctx, &sqs.ListQueueTagsInput{QueueUrl: aws.String(nx.Endpoint + "/0/q")})
+	_, err := c.CancelMessageMoveTask(ctx, &sqs.CancelMessageMoveTaskInput{TaskHandle: aws.String("handle")})
 	var api smithy.APIError
 	if !errors.As(err, &api) || api.ErrorCode() != "NotImplemented" || !strings.Contains(api.ErrorMessage(), "isn't implemented in NexusStack") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSDKQueueAttributesTagsAndPermissions(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := client(nx.Endpoint), context.Background()
+	dlq, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("orders-dlq")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlqAttrs, err := c.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: dlq.QueueUrl, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameQueueArn}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dlqArn := dlqAttrs.Attributes["QueueArn"]
+	redrive := `{"deadLetterTargetArn":"` + dlqArn + `","maxReceiveCount":3}`
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("orders"), Tags: map[string]string{"team": "payments"},
+		Attributes: map[string]string{"RedrivePolicy": redrive}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{QueueUrl: q.QueueUrl, Attributes: map[string]string{"VisibilityTimeout": "90"}}); err != nil {
+		t.Fatal(err)
+	}
+	attrs, err := c.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: q.QueueUrl, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNameAll}})
+	if err != nil || attrs.Attributes["VisibilityTimeout"] != "90" || attrs.Attributes["RedrivePolicy"] != redrive || attrs.Attributes["ApproximateNumberOfMessages"] != "0" {
+		t.Fatalf("%v %v", attrs, err)
+	}
+	sources, err := c.ListDeadLetterSourceQueues(ctx, &sqs.ListDeadLetterSourceQueuesInput{QueueUrl: dlq.QueueUrl})
+	if err != nil || len(sources.QueueUrls) != 1 || sources.QueueUrls[0] != aws.ToString(q.QueueUrl) {
+		t.Fatalf("%+v %v", sources, err)
+	}
+	_, err = c.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{QueueUrl: q.QueueUrl, Attributes: map[string]string{"VisibilityTimeout": "never"}})
+	var invalid *types.InvalidAttributeValue
+	if !errors.As(err, &invalid) {
+		t.Fatalf("err = %v, want a typed InvalidAttributeValue", err)
+	}
+
+	if _, err := c.TagQueue(ctx, &sqs.TagQueueInput{QueueUrl: q.QueueUrl, Tags: map[string]string{"env": "dev"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UntagQueue(ctx, &sqs.UntagQueueInput{QueueUrl: q.QueueUrl, TagKeys: []string{"team"}}); err != nil {
+		t.Fatal(err)
+	}
+	tags, err := c.ListQueueTags(ctx, &sqs.ListQueueTagsInput{QueueUrl: q.QueueUrl})
+	if err != nil || len(tags.Tags) != 1 || tags.Tags["env"] != "dev" {
+		t.Fatalf("%+v %v", tags, err)
+	}
+
+	if _, err := c.AddPermission(ctx, &sqs.AddPermissionInput{QueueUrl: q.QueueUrl, Label: aws.String("partner"), AWSAccountIds: []string{"222222222222"},
+		Actions: []string{"SendMessage"}}); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := c.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: q.QueueUrl, AttributeNames: []types.QueueAttributeName{types.QueueAttributeNamePolicy}})
+	if err != nil || !strings.Contains(policy.Attributes["Policy"], `"Sid":"partner"`) {
+		t.Fatalf("%v %v", policy, err)
+	}
+	if _, err := c.RemovePermission(ctx, &sqs.RemovePermissionInput{QueueUrl: q.QueueUrl, Label: aws.String("partner")}); err != nil {
+		t.Fatal(err)
 	}
 }

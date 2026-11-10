@@ -1,8 +1,8 @@
 // Package sqs implements the behavior of Amazon SQS on top of the shared kernel.
 //
 // Known gaps, so the level for these operations is partial: standard queues only, no
-// message attributes, and message size limits aren't enforced beyond the ingress limit.
-// Unsupported inputs return a clear error.
+// message attributes, and policies are kept but not enforced. Unsupported inputs return a
+// clear error.
 package sqs
 
 import (
@@ -28,6 +28,7 @@ import (
 	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
+	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
 	"github.com/jyotipmishra/nexusstack/providers/aws/protocols/awsjson"
 	gen "github.com/jyotipmishra/nexusstack/providers/aws/services/sqs/api"
 )
@@ -79,6 +80,17 @@ ALTER TABLE queues ADD COLUMN retention INTEGER NOT NULL DEFAULT 345600;
 ALTER TABLE queues ADD COLUMN wait INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 9223372036854775807;
 CREATE INDEX messages_expiry ON messages (expires_at);
+`, `
+ALTER TABLE queues ADD COLUMN max_size INTEGER NOT NULL DEFAULT 1048576;
+ALTER TABLE queues ADD COLUMN policy TEXT NOT NULL DEFAULT '';
+ALTER TABLE queues ADD COLUMN redrive_policy TEXT NOT NULL DEFAULT '';
+ALTER TABLE queues ADD COLUMN redrive_allow_policy TEXT NOT NULL DEFAULT '';
+ALTER TABLE queues ADD COLUMN kms_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE queues ADD COLUMN kms_reuse INTEGER NOT NULL DEFAULT 300;
+ALTER TABLE queues ADD COLUMN sqs_sse INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE queues ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE queues ADD COLUMN modified INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE queues ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';
 `}
 
 //go:embed conformance.json
@@ -219,33 +231,50 @@ func queueURL(ctx context.Context, name string) string {
 func (s *Service) nowMillis() int64 { return s.clock.Now().UnixMilli() }
 
 type queue struct {
-	id int64
+	id                    int64
+	account, region, name string
+	created, modified     int64  // In seconds since the epoch.
+	tags                  string // As JSON.
 	attributes
 }
 
-// attributes holds the queue settings this build supports.
-type attributes struct {
-	visibility int32
-	delay      int32
-	retention  int32
-	wait       int32
+func (q queue) arn() string { return queueArn(q.region, q.account, q.name) }
+
+func queueArn(region, account, name string) string {
+	return "arn:aws:sqs:" + region + ":" + account + ":" + name
 }
 
 // lookup finds the queue a URL refers to, within the caller's account and region.
 func (s *Service) lookup(ctx context.Context, queueURL string) (queue, error) {
-	var q queue
+	return s.lookupIn(ctx, s.db, queueURL)
+}
+
+// lookupIn is lookup within a transaction.
+func (s *Service) lookupIn(ctx context.Context, q querier, queueURL string) (queue, error) {
 	u, err := url.Parse(queueURL)
 	if err != nil {
-		return q, gen.NewQueueDoesNotExistError("The queue URL isn't valid")
+		return queue{}, gen.NewQueueDoesNotExistError("The queue URL isn't valid")
 	}
 	account, region := scope(ctx)
-	err = s.db.QueryRowContext(ctx,
-		`SELECT id, visibility, delay, retention, wait FROM queues WHERE account = ? AND region = ? AND name = ?`,
-		account, region, path.Base(u.Path)).Scan(&q.id, &q.visibility, &q.delay, &q.retention, &q.wait)
+	return s.find(ctx, q, account, region, path.Base(u.Path))
+}
+
+// find reads a queue by name.
+func (s *Service) find(ctx context.Context, q querier, account, region, name string) (queue, error) {
+	found := queue{account: account, region: region, name: name}
+	a := &found.attributes
+	err := q.QueryRowContext(ctx, `SELECT id, created, modified, tags, `+attributeColumns+` FROM queues WHERE account = ? AND region = ? AND name = ?`,
+		account, region, name).Scan(&found.id, &found.created, &found.modified, &found.tags, &a.visibility, &a.delay, &a.retention, &a.wait, &a.maxSize, &a.policy,
+		&a.redrive, &a.redriveAllow, &a.kmsKey, &a.kmsReuse, &a.sqsSSE)
 	if errors.Is(err, sql.ErrNoRows) {
-		return q, gen.NewQueueDoesNotExistError("The specified queue does not exist")
+		return found, gen.NewQueueDoesNotExistError("The specified queue does not exist")
 	}
-	return q, err
+	return found, err
+}
+
+// querier is a database or a transaction.
+type querier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 func between(name string, value, low, high int32) error {
@@ -257,40 +286,8 @@ func between(name string, value, low, high int32) error {
 
 func inRange(name string, value, limit int32) error { return between(name, value, 0, limit) }
 
-func parseAttribute(name, value string, low, high int32) (int32, error) {
-	n, err := strconv.ParseInt(value, 10, 32)
-	if err != nil {
-		return 0, awsjson.InvalidParameter(name + " must be a whole number")
-	}
-	return int32(n), between(name, int32(n), low, high)
-}
-
-// parseAttributes reads the queue attributes this build supports. An attribute it can't
-// honor is rejected, because ignoring it would change how the application behaves.
-func parseAttributes(attrs map[string]string) (attributes, error) {
-	out := attributes{visibility: defaultVisibility, retention: defaultRetention}
-	for name, value := range attrs {
-		var err error
-		switch name {
-		case "VisibilityTimeout":
-			out.visibility, err = parseAttribute(name, value, 0, maxVisibility)
-		case "DelaySeconds":
-			out.delay, err = parseAttribute(name, value, 0, maxDelay)
-		case "MessageRetentionPeriod":
-			out.retention, err = parseAttribute(name, value, minRetention, maxRetention)
-		case "ReceiveMessageWaitTimeSeconds":
-			out.wait, err = parseAttribute(name, value, 0, maxWait)
-		default:
-			err = awsjson.Unsupported("The queue attribute " + name)
-		}
-		if err != nil {
-			return attributes{}, err
-		}
-	}
-	return out, nil
-}
-
-// CreateQueue creates a queue. Repeating a call with the same attributes succeeds.
+// CreateQueue creates a queue. Repeating a call with the same attributes succeeds, and its
+// tags are then ignored, as on AWS.
 func (s *Service) CreateQueue(ctx context.Context, in *gen.CreateQueueRequest) (*gen.CreateQueueResult, error) {
 	if strings.HasSuffix(in.QueueName, ".fifo") {
 		return nil, awsjson.Unsupported("FIFO queues")
@@ -298,22 +295,30 @@ func (s *Service) CreateQueue(ctx context.Context, in *gen.CreateQueueRequest) (
 	if !validQueueName.MatchString(in.QueueName) {
 		return nil, awsjson.InvalidParameter("Queue names can have up to 80 letters, numbers, hyphens and underscores")
 	}
-	want, err := parseAttributes(in.Attributes)
+	want, err := parseAttributes(defaultAttributes(), in.Attributes)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkTags(in.Tags, len(in.Tags)); err != nil {
 		return nil, err
 	}
 	account, region := scope(ctx)
-	var got attributes
+	if err := s.checkRedrive(ctx, account, region, in.QueueName, want.redrive); err != nil {
+		return nil, err
+	}
+	now := s.clock.Now().Unix()
+	var got queue
+	a := &got.attributes
 	err = s.db.QueryRowContext(ctx, `
-		INSERT INTO queues (account, region, name, visibility, delay, retention, wait) VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO queues (account, region, name, created, modified, tags, `+attributeColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (account, region, name) DO UPDATE SET name = excluded.name
-		RETURNING visibility, delay, retention, wait`,
-		account, region, in.QueueName, want.visibility, want.delay, want.retention, want.wait).
-		Scan(&got.visibility, &got.delay, &got.retention, &got.wait)
+		RETURNING `+attributeColumns,
+		append([]any{account, region, in.QueueName, now, now, tagsJSON(in.Tags)}, want.values()...)...).
+		Scan(&a.visibility, &a.delay, &a.retention, &a.wait, &a.maxSize, &a.policy, &a.redrive, &a.redriveAllow, &a.kmsKey, &a.kmsReuse, &a.sqsSSE)
 	if err != nil {
 		return nil, err
 	}
-	if got != want {
+	if got.attributes != want {
 		return nil, gen.NewQueueNameExistsError("A queue with this name already exists with different attributes")
 	}
 	return &gen.CreateQueueResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil
@@ -327,21 +332,34 @@ func (s *Service) GetQueueUrl(ctx context.Context, in *gen.GetQueueUrlRequest) (
 	return &gen.GetQueueUrlResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil
 }
 
-func (s *Service) queueNames(ctx context.Context, prefix, after string, limit int) ([]string, error) {
-	account, region := scope(ctx)
+// names runs a query that returns queue names as a JSON array.
+func (s *Service) names(ctx context.Context, query string, args ...any) ([]string, error) {
 	var encoded string
-	err := s.db.QueryRowContext(ctx, `
-		SELECT json_group_array(name) FROM (
-			SELECT name FROM queues
-			WHERE account = ? AND region = ? AND substr(name, 1, length(?)) = ? AND name > ?
-			ORDER BY name LIMIT ?
-		)`, account, region, prefix, prefix, after, limit).Scan(&encoded)
-	if err != nil {
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&encoded); err != nil {
 		return nil, err
 	}
 	var names []string
 	_ = json.Unmarshal([]byte(encoded), &names) // SQLite produced this JSON from text values.
 	return names, nil
+}
+
+// page cuts names fetched one past the limit down to a page. Paged lists continue from the
+// last name; unpaged ones are simply cut off, as on AWS.
+func page(names []string, limit int, paged bool) (next string, out []string) {
+	if len(names) <= limit {
+		return "", names
+	}
+	names = names[:limit]
+	if paged {
+		next = names[limit-1]
+	}
+	return next, names
+}
+
+// isMissing reports whether an error says a queue doesn't exist.
+func isMissing(err error) bool {
+	var e *awserr.Error
+	return errors.As(err, &e) && e.Type == "com.amazonaws.sqs#QueueDoesNotExist"
 }
 
 // ListQueues lists queues in name order, in pages if MaxResults is set.
@@ -353,17 +371,15 @@ func (s *Service) ListQueues(ctx context.Context, in *gen.ListQueuesRequest) (*g
 			return nil, awsjson.InvalidParameter("MaxResults must be between 1 and 1000")
 		}
 	}
-	names, err := s.queueNames(ctx, in.QueueNamePrefix, in.NextToken, limit+1)
+	account, region := scope(ctx)
+	names, err := s.names(ctx, `SELECT json_group_array(name) FROM (SELECT name FROM queues
+		WHERE account = ? AND region = ? AND substr(name, 1, length(?)) = ? AND name > ? ORDER BY name LIMIT ?)`,
+		account, region, in.QueueNamePrefix, in.QueueNamePrefix, in.NextToken, limit+1)
 	if err != nil {
 		return nil, err
 	}
 	out := &gen.ListQueuesResult{}
-	if len(names) > limit {
-		names = names[:limit]
-		if in.MaxResults != nil {
-			out.NextToken = names[limit-1]
-		}
-	}
+	out.NextToken, names = page(names, limit, in.MaxResults != nil)
 	for _, name := range names {
 		out.QueueUrls = append(out.QueueUrls, queueURL(ctx, name))
 	}
@@ -410,6 +426,9 @@ func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (
 	q, err := s.lookup(ctx, in.QueueUrl)
 	if err != nil {
 		return nil, err
+	}
+	if len(in.MessageBody) > int(q.maxSize) {
+		return nil, awsjson.InvalidParameter("One or more parameters are invalid. Reason: Message must be shorter than " + strconv.Itoa(int(q.maxSize)) + " bytes.")
 	}
 	delay := q.delay
 	if in.DelaySeconds != nil {

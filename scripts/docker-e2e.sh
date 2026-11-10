@@ -86,6 +86,22 @@ check "receive-message" aws sqs receive-message --queue-url "$queue"
 expect "message body" '.Messages[0].Body == "{\"id\":1}"'
 receipt=$(printf '%s' "$out" | jq -r '.Messages[0].ReceiptHandle')
 check "delete-message" aws sqs delete-message --queue-url "$queue" --receipt-handle "$receipt"
+check "create-queue for dead letters" aws sqs create-queue --queue-name orders-dlq
+dlq=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "set-queue-attributes" aws sqs set-queue-attributes --queue-url "$queue" --attributes \
+	'{"VisibilityTimeout":"90","RedrivePolicy":"{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:000000000000:orders-dlq\",\"maxReceiveCount\":3}"}'
+check "get-queue-attributes" aws sqs get-queue-attributes --queue-url "$queue" --attribute-names All
+expect "attributes" '.Attributes.VisibilityTimeout == "90" and .Attributes.QueueArn == "arn:aws:sqs:us-east-1:000000000000:orders"'
+check "list-dead-letter-source-queues" aws sqs list-dead-letter-source-queues --queue-url "$dlq"
+expect "dead-letter sources" '.queueUrls == ["'"$queue"'"]'
+refuse "attribute out of range" InvalidAttributeValue aws sqs set-queue-attributes --queue-url "$queue" --attributes VisibilityTimeout=99999
+check "tag-queue" aws sqs tag-queue --queue-url "$queue" --tags team=payments
+check "list-queue-tags" aws sqs list-queue-tags --queue-url "$queue"
+expect "tags" '.Tags.team == "payments"'
+check "untag-queue" aws sqs untag-queue --queue-url "$queue" --tag-keys team
+check "add-permission" aws sqs add-permission --queue-url "$queue" --label partner --aws-account-ids 222222222222 --actions SendMessage
+check "remove-permission" aws sqs remove-permission --queue-url "$queue" --label partner
+check "delete-queue for dead letters" aws sqs delete-queue --queue-url "$dlq"
 
 echo "DynamoDB"
 check "create-table" aws dynamodb create-table --table-name orders --billing-mode PAY_PER_REQUEST \

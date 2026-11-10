@@ -1,8 +1,14 @@
 {
   "operations": {
+    "AddPermission": {
+      "level": "partial",
+      "gaps": "The statement is added to the queue's policy, which isn't enforced yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestPermissionErrors"]
+    },
     "CreateQueue": {
       "level": "partial",
-      "gaps": "Standard queues only. Supports VisibilityTimeout, DelaySeconds, MessageRetentionPeriod and ReceiveMessageWaitTimeSeconds. Other attributes and tags are rejected.",
+      "gaps": "Standard queues only: FIFO queues and their attributes are rejected. Every other attribute is kept, and tags are set on a new queue. Policies are kept but not enforced, and KMS keys aren't checked, because there's no KMS service yet.",
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestCreateQueueValidation"]
     },
@@ -18,11 +24,29 @@
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestDeleteQueueRemovesItsMessages"]
     },
+    "GetQueueAttributes": {
+      "level": "partial",
+      "gaps": "Message counts are exact, where AWS's are approximate.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestGetQueueAttributes"]
+    },
     "GetQueueUrl": {
       "level": "partial",
       "gaps": "QueueOwnerAWSAccountId is ignored.",
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestGetQueueUrl"]
+    },
+    "ListDeadLetterSourceQueues": {
+      "level": "partial",
+      "gaps": "Messages aren't moved to dead-letter queues yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestListDeadLetterSourceQueues"]
+    },
+    "ListQueueTags": {
+      "level": "partial",
+      "gaps": "Tags don't control access, because policies aren't enforced yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestQueueTagErrors"]
     },
     "ListQueues": {
       "level": "partial",
@@ -42,11 +66,35 @@
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestReceiveValidation"]
     },
+    "RemovePermission": {
+      "level": "partial",
+      "gaps": "The statement is removed from the queue's policy, which isn't enforced yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestPermissionErrors"]
+    },
     "SendMessage": {
       "level": "partial",
-      "gaps": "Message attributes, groups and deduplication are rejected. The message size limit isn't enforced beyond the 64 MB request limit.",
+      "gaps": "Message attributes, groups and deduplication are rejected.",
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestSendValidation"]
+    },
+    "SetQueueAttributes": {
+      "level": "partial",
+      "gaps": "Changes apply at once, where AWS can take up to a minute. FIFO attributes are rejected. Policies are kept but not enforced.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestSetQueueAttributes"]
+    },
+    "TagQueue": {
+      "level": "partial",
+      "gaps": "Tags don't control access, because policies aren't enforced yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestQueueTagErrors"]
+    },
+    "UntagQueue": {
+      "level": "partial",
+      "gaps": "Tags don't control access, because policies aren't enforced yet.",
+      "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
+      "errorTests": ["TestQueueTagErrors"]
     }
   }
 }
