@@ -183,6 +183,21 @@ CREATE TABLE bucket_configs (
 	config TEXT NOT NULL,
 	PRIMARY KEY (bucket, kind, id)
 ) WITHOUT ROWID;
+`, `
+ALTER TABLE buckets ADD COLUMN abac TEXT NOT NULL DEFAULT 'Disabled';
+CREATE TABLE object_annotations (
+	bucket TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version TEXT NOT NULL,
+	name TEXT NOT NULL,
+	blob TEXT NOT NULL,
+	size INTEGER NOT NULL,
+	etag TEXT NOT NULL,
+	checksum_algorithm TEXT NOT NULL,
+	checksum TEXT NOT NULL,
+	modified INTEGER NOT NULL,
+	PRIMARY KEY (bucket, key, version, name)
+) WITHOUT ROWID;
 `}
 
 //go:embed conformance.json
@@ -250,7 +265,8 @@ func (s *Service) collectBlobs(ctx context.Context, _ scheduler.Timer) error {
 	_, err := s.blobs.GC(func(hash string) (bool, error) {
 		var live bool
 		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM objects WHERE blob = ?)
-			OR EXISTS (SELECT 1 FROM object_parts WHERE blob = ?) OR EXISTS (SELECT 1 FROM upload_parts WHERE blob = ?)`, hash, hash, hash).Scan(&live)
+			OR EXISTS (SELECT 1 FROM object_parts WHERE blob = ?) OR EXISTS (SELECT 1 FROM upload_parts WHERE blob = ?)
+			OR EXISTS (SELECT 1 FROM object_annotations WHERE blob = ?)`, hash, hash, hash, hash).Scan(&live)
 		return live, err
 	}, gcMinAge)
 	return err
@@ -348,6 +364,10 @@ func impliedID(r *http.Request, q url.Values) string {
 		return "PutObject"
 	case r.Method == http.MethodGet && upload:
 		return "ListParts"
+	case r.Method == http.MethodGet && q.Has("annotation") && q.Has("annotationName"):
+		return "GetObjectAnnotation"
+	case r.Method == http.MethodGet && q.Has("annotation"):
+		return "ListObjectAnnotations"
 	case r.Method == http.MethodGet:
 		return "GetObject"
 	case r.Method == http.MethodDelete && upload:
@@ -419,6 +439,8 @@ type bucket struct {
 	objectLock string
 	// replication is the bucket's replication configuration as JSON, or "" if it has none.
 	replication string
+	// abac is the bucket's attribute-based access control status: Enabled or Disabled.
+	abac string
 }
 
 // findBucket looks up a bucket the caller owns. Another account's bucket is denied, and
@@ -446,8 +468,8 @@ func (s *Service) findBucket(ctx context.Context, name, expectedOwner string, an
 // lookupBucket reads a bucket's settings without checking who's asking.
 func (s *Service) lookupBucket(ctx context.Context, name string) (bucket, error) {
 	b := bucket{name: name}
-	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access, object_lock, replication FROM buckets WHERE name = ?`, name).
-		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess, &b.objectLock, &b.replication)
+	err := s.db.QueryRowContext(ctx, `SELECT account, region, location, ownership, versioning, acl, sse, sse_kms_key, public_access, object_lock, replication, abac FROM buckets WHERE name = ?`, name).
+		Scan(&b.account, &b.region, &b.location, &b.ownership, &b.versioning, &b.acl, &b.sse, &b.kmsKey, &b.publicAccess, &b.objectLock, &b.replication, &b.abac)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, noSuchBucket(name)
 	}

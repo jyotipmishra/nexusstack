@@ -191,6 +191,16 @@
         "TestDeleteObject"
       ]
     },
+    "DeleteObjectAnnotation": {
+      "level": "partial",
+      "gaps": "Object Lock isn't consulted, so a governance-mode object needs no bypass header. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Annotations"
+      ],
+      "errorTests": [
+        "TestObjectAnnotationReadErrors"
+      ]
+    },
     "DeleteObjectTagging": {
       "level": "partial",
       "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -219,6 +229,16 @@
       ],
       "errorTests": [
         "TestPublicAccessBlockErrors"
+      ]
+    },
+    "GetBucketAbac": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3AbacEncryptionAndTorrent"
+      ],
+      "errorTests": [
+        "TestBucketAbacErrors"
       ]
     },
     "GetBucketAccelerateConfiguration": {
@@ -442,6 +462,16 @@
         "TestAclErrors"
       ]
     },
+    "GetObjectAnnotation": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Annotations"
+      ],
+      "errorTests": [
+        "TestObjectAnnotationReadErrors"
+      ]
+    },
     "GetObjectAttributes": {
       "level": "partial",
       "gaps": "Customer-provided keys aren't supported yet. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -490,6 +520,16 @@
       ],
       "errorTests": [
         "TestObjectTaggingErrors"
+      ]
+    },
+    "GetObjectTorrent": {
+      "level": "partial",
+      "gaps": "The torrent names no tracker or web seed, so it identifies the contents but can't be used to download them. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3AbacEncryptionAndTorrent"
+      ],
+      "errorTests": [
+        "TestGetObjectTorrentErrors"
       ]
     },
     "GetPublicAccessBlock": {
@@ -583,6 +623,16 @@
         "TestListMultipartUploads"
       ]
     },
+    "ListObjectAnnotations": {
+      "level": "partial",
+      "gaps": "Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Annotations"
+      ],
+      "errorTests": [
+        "TestObjectAnnotationReadErrors"
+      ]
+    },
     "ListObjectVersions": {
       "level": "partial",
       "gaps": "Versions and delete markers are each listed in order, rather than interleaved in one sequence as S3's XML has them; SDKs read them into separate lists either way. Optional object attributes aren't reported. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -621,6 +671,16 @@
       ],
       "errorTests": [
         "TestListParts"
+      ]
+    },
+    "PutBucketAbac": {
+      "level": "partial",
+      "gaps": "The status is kept, and while it's on, PutBucketTagging and DeleteBucketTagging are refused, as on AWS. Tags don't control access yet, because policies aren't evaluated, and TagResource isn't available. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3AbacEncryptionAndTorrent"
+      ],
+      "errorTests": [
+        "TestBucketAbacErrors"
       ]
     },
     "PutBucketAccelerateConfiguration": {
@@ -825,6 +885,16 @@
         "TestAclErrors"
       ]
     },
+    "PutObjectAnnotation": {
+      "level": "partial",
+      "gaps": "Annotations aren't copied by CopyObject or replicated. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3Annotations"
+      ],
+      "errorTests": [
+        "TestPutObjectAnnotationErrors"
+      ]
+    },
     "PutObjectLegalHold": {
       "level": "partial",
       "gaps": "The Content-MD5 or checksum header must be present but isn't checked against the body. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
@@ -883,6 +953,16 @@
       ],
       "errorTests": [
         "TestRestoreObjectErrors"
+      ]
+    },
+    "UpdateObjectEncryption": {
+      "level": "partial",
+      "gaps": "Keys are checked for form and owning account but not looked up, because there's no KMS service yet. Bucket Key settings are accepted and not kept. Only the bucket owner has access, because policies and ACLs aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKS3AbacEncryptionAndTorrent"
+      ],
+      "errorTests": [
+        "TestUpdateObjectEncryptionErrors"
       ]
     },
     "UploadPart": {

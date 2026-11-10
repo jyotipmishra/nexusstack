@@ -396,10 +396,10 @@ func (g *gen) isStream(m member) bool {
 	return g.protocol == "restxml" && t.Type == "blob" && hasTrait(t, traitStreaming)
 }
 
-// jsonUnion reports whether a shape is a union sent over a JSON protocol. Its members are
-// told apart by presence, not value: {"S": ""} and {"L": []} are valid and must survive a
-// round trip. So its strings are pointers, and absent means nil rather than empty.
-func (g *gen) jsonUnion(id string) bool {
+// presenceUnion reports whether a shape is a union whose members are told apart by presence,
+// not value: {"S": ""} and {"L": []} are valid and must survive a round trip. So its strings
+// are pointers, and absent means nil rather than empty. That holds over JSON and REST-XML.
+func (g *gen) presenceUnion(id string) bool {
 	return g.protocol != "awsquery" && g.m.Shapes[id].Type == "union"
 }
 
@@ -419,11 +419,14 @@ func (g *gen) types() (string, error) {
 			if err != nil {
 				return "", fmt.Errorf("%s: %w", id, err)
 			}
-			if g.jsonUnion(id) {
+			if g.presenceUnion(id) {
 				if typ == "string" {
 					typ = "*string"
 				}
-				tags = "json:" + strconv.Quote(name+",omitzero")
+				// REST-XML keeps the member's XML name, which can differ from its own.
+				if g.protocol != "restxml" {
+					tags = "json:" + strconv.Quote(name+",omitzero")
+				}
 			}
 			fmt.Fprintf(&b, "%s %s `%s`\n", export(name), typ, tags)
 			if g.protocol == "restxml" && hasTrait(shape{Traits: m.Traits}, "smithy.api#xmlAttribute") && strings.Contains(wireName(name, m), ":") {
@@ -757,7 +760,7 @@ func (g *gen) sample(id string, optional bool, stack []string) string {
 			continue
 		}
 		value := g.sample(m.Target, true, stack)
-		if t := g.m.Shapes[m.Target].Type; g.jsonUnion(id) && (t == "string" || t == "enum") {
+		if t := g.m.Shapes[m.Target].Type; g.presenceUnion(id) && (t == "string" || t == "enum") {
 			value = "ptr(" + value + ")"
 		}
 		fmt.Fprintf(&b, "%s: %s, ", export(name), value)

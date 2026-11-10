@@ -76,9 +76,9 @@ type AnalyticsExportDestination struct {
 
 // AnalyticsFilter is the Smithy shape com.amazonaws.s3#AnalyticsFilter.
 type AnalyticsFilter struct {
-	And    *AnalyticsAndOperator `json:"And,omitzero"`
-	Prefix *string               `json:"Prefix,omitzero"`
-	Tag    *Tag                  `json:"Tag,omitzero"`
+	And    *AnalyticsAndOperator `json:"And,omitempty" xml:"And,omitempty"`
+	Prefix *string               `json:"Prefix,omitempty" xml:"Prefix,omitempty"`
+	Tag    *Tag                  `json:"Tag,omitempty" xml:"Tag,omitempty"`
 }
 
 // AnalyticsS3BucketDestination is the Smithy shape com.amazonaws.s3#AnalyticsS3BucketDestination.
@@ -1989,10 +1989,10 @@ type MetricsConfiguration struct {
 
 // MetricsFilter is the Smithy shape com.amazonaws.s3#MetricsFilter.
 type MetricsFilter struct {
-	AccessPointArn *string             `json:"AccessPointArn,omitzero"`
-	And            *MetricsAndOperator `json:"And,omitzero"`
-	Prefix         *string             `json:"Prefix,omitzero"`
-	Tag            *Tag                `json:"Tag,omitzero"`
+	AccessPointArn *string             `json:"AccessPointArn,omitempty" xml:"AccessPointArn,omitempty"`
+	And            *MetricsAndOperator `json:"And,omitempty" xml:"And,omitempty"`
+	Prefix         *string             `json:"Prefix,omitempty" xml:"Prefix,omitempty"`
+	Tag            *Tag                `json:"Tag,omitempty" xml:"Tag,omitempty"`
 }
 
 // MultipartUpload is the Smithy shape com.amazonaws.s3#MultipartUpload.
@@ -2072,7 +2072,7 @@ type ObjectAlreadyInActiveTierError struct {
 
 // ObjectEncryption is the Smithy shape com.amazonaws.s3#ObjectEncryption.
 type ObjectEncryption struct {
-	SSEKMS *SSEKMSEncryption `json:"SSEKMS,omitzero"`
+	SSEKMS *SSEKMSEncryption `json:"SSEKMS,omitempty" xml:"SSE-KMS,omitempty"`
 }
 
 // ObjectIdentifier is the Smithy shape com.amazonaws.s3#ObjectIdentifier.
@@ -2831,11 +2831,11 @@ type ScanRange struct {
 
 // SelectObjectContentEventStream is the Smithy shape com.amazonaws.s3#SelectObjectContentEventStream.
 type SelectObjectContentEventStream struct {
-	Cont     *ContinuationEvent `json:"Cont,omitzero"`
-	End      *EndEvent          `json:"End,omitzero"`
-	Progress *ProgressEvent     `json:"Progress,omitzero"`
-	Records  *RecordsEvent      `json:"Records,omitzero"`
-	Stats    *StatsEvent        `json:"Stats,omitzero"`
+	Cont     *ContinuationEvent `json:"Cont,omitempty" xml:"Cont,omitempty"`
+	End      *EndEvent          `json:"End,omitempty" xml:"End,omitempty"`
+	Progress *ProgressEvent     `json:"Progress,omitempty" xml:"Progress,omitempty"`
+	Records  *RecordsEvent      `json:"Records,omitempty" xml:"Records,omitempty"`
+	Stats    *StatsEvent        `json:"Stats,omitempty" xml:"Stats,omitempty"`
 }
 
 // SelectObjectContentOutput is the Smithy shape com.amazonaws.s3#SelectObjectContentOutput.

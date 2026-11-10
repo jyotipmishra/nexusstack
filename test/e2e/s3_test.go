@@ -1025,3 +1025,91 @@ func TestSDKS3BucketConfigurations(t *testing.T) {
 	_, err = c.GetBucketMetricsConfiguration(ctx, &s3.GetBucketMetricsConfigurationInput{Bucket: b, Id: id})
 	wantAPICode(t, err, "NoSuchConfiguration")
 }
+
+func TestSDKS3Annotations(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	b, k := aws.String("labelled"), aws.String("photo.jpg")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: b}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: b, Key: k, Body: strings.NewReader("jpeg")}); err != nil {
+		t.Fatal(err)
+	}
+	for name, payload := range map[string]string{"caption": "A lighthouse at dusk", "labels": `["sea","sky"]`} {
+		out, err := c.PutObjectAnnotation(ctx, &s3.PutObjectAnnotationInput{Bucket: b, Key: k, AnnotationName: aws.String(name),
+			AnnotationPayload: strings.NewReader(payload)})
+		if err != nil || aws.ToString(out.AnnotationName) != name || aws.ToString(out.ETag) == "" {
+			t.Fatalf("%+v %v", out, err)
+		}
+	}
+	got, err := c.GetObjectAnnotation(ctx, &s3.GetObjectAnnotationInput{Bucket: b, Key: k, AnnotationName: aws.String("caption"), ChecksumMode: s3types.ChecksumModeEnabled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(got.AnnotationPayload)
+	if string(data) != "A lighthouse at dusk" || aws.ToString(got.ChecksumCRC64NVME) == "" {
+		t.Fatalf("%q %+v", data, got)
+	}
+	list, err := c.ListObjectAnnotations(ctx, &s3.ListObjectAnnotationsInput{Bucket: b, Key: k, MaxAnnotationResults: aws.Int32(1)})
+	if err != nil || len(list.Annotations) != 1 || aws.ToString(list.Annotations[0].AnnotationName) != "caption" || aws.ToString(list.NextContinuationToken) == "" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	list, err = c.ListObjectAnnotations(ctx, &s3.ListObjectAnnotationsInput{Bucket: b, Key: k, ContinuationToken: list.NextContinuationToken})
+	if err != nil || len(list.Annotations) != 1 || aws.ToString(list.Annotations[0].AnnotationName) != "labels" || aws.ToInt64(list.Annotations[0].Size) != 13 {
+		t.Fatalf("%+v %v", list, err)
+	}
+	if _, err := c.DeleteObjectAnnotation(ctx, &s3.DeleteObjectAnnotationInput{Bucket: b, Key: k, AnnotationName: aws.String("labels")}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.GetObjectAnnotation(ctx, &s3.GetObjectAnnotationInput{Bucket: b, Key: k, AnnotationName: aws.String("labels")})
+	wantAPICode(t, err, "NoSuchAnnotation")
+	_, err = c.PutObjectAnnotation(ctx, &s3.PutObjectAnnotationInput{Bucket: b, Key: k, AnnotationName: aws.String("aws-reserved"), AnnotationPayload: strings.NewReader("x")})
+	wantAPICode(t, err, "InvalidAnnotationName")
+}
+
+func TestSDKS3AbacEncryptionAndTorrent(t *testing.T) {
+	nx := nexustest.Start(t)
+	ctx := context.Background()
+	c := s3ClientIn(nx.Endpoint, "us-east-1")
+	b, k := aws.String("governed"), aws.String("dataset.csv")
+	if _, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: b}); err != nil {
+		t.Fatal(err)
+	}
+	// With ABAC on, bucket tags can't be changed through the bucket tagging API.
+	if _, err := c.PutBucketAbac(ctx, &s3.PutBucketAbacInput{Bucket: b, AbacStatus: &s3types.AbacStatus{Status: s3types.BucketAbacStatusEnabled}}); err != nil {
+		t.Fatal(err)
+	}
+	abac, err := c.GetBucketAbac(ctx, &s3.GetBucketAbacInput{Bucket: b})
+	if err != nil || abac.AbacStatus.Status != s3types.BucketAbacStatusEnabled {
+		t.Fatalf("%+v %v", abac, err)
+	}
+	_, err = c.PutBucketTagging(ctx, &s3.PutBucketTaggingInput{Bucket: b, Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("team"), Value: aws.String("a")}}}})
+	wantAPICode(t, err, "InvalidRequest")
+
+	// An SSE-S3 object moves to a KMS key without being rewritten.
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: b, Key: k, Body: strings.NewReader("id,value\n1,2\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+	if _, err := c.UpdateObjectEncryption(ctx, &s3.UpdateObjectEncryptionInput{Bucket: b, Key: k,
+		ObjectEncryption: &s3types.ObjectEncryptionMemberSSEKMS{Value: s3types.SSEKMSEncryption{KMSKeyArn: aws.String(key)}}}); err != nil {
+		t.Fatal(err)
+	}
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: b, Key: k})
+	if err != nil || head.ServerSideEncryption != s3types.ServerSideEncryptionAwsKms || aws.ToString(head.SSEKMSKeyId) != key || aws.ToString(head.ETag) != aws.ToString(put.ETag) {
+		t.Fatalf("%+v %v", head, err)
+	}
+
+	// The torrent describes the object as one file in 256 KiB pieces.
+	torrent, err := c.GetObjectTorrent(ctx, &s3.GetObjectTorrentInput{Bucket: b, Key: k})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(torrent.Body)
+	if !strings.HasPrefix(string(data), "d4:infod6:lengthi13e4:name11:dataset.csv12:piece lengthi262144e6:pieces20:") {
+		t.Fatalf("%q", data)
+	}
+}

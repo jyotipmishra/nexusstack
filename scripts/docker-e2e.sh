@@ -225,6 +225,27 @@ check "restore-object" aws s3api restore-object --bucket photos --key archive/20
 check "head shows the restore" aws s3api head-object --bucket photos --key archive/2019.txt
 expect "restore under way" '.Restore == "ongoing-request=\"true\""'
 
+echo "S3 annotations, encryption updates, torrents and ABAC"
+printf 'approved' >"$work/review.txt"
+check "put-object-annotation" aws s3api put-object-annotation --bucket photos --key secret.txt --annotation-name review --annotation-payload "$work/review.txt"
+check "get-object-annotation" aws s3api get-object-annotation --bucket photos --key secret.txt --annotation-name review "$work/review-back.txt"
+check "annotation round trip" cmp "$work/review.txt" "$work/review-back.txt"
+check "list-object-annotations" aws s3api list-object-annotations --bucket photos --key secret.txt
+expect "annotations" '.AnnotationCount == 1 and .Annotations[0].AnnotationName == "review"'
+check "delete-object-annotation" aws s3api delete-object-annotation --bucket photos --key secret.txt --annotation-name review
+refuse "deleted annotation is gone" NoSuchAnnotation aws s3api get-object-annotation --bucket photos --key secret.txt --annotation-name review "$work/gone.txt"
+check "update-object-encryption" aws s3api update-object-encryption --bucket photos --key secret.txt \
+	--object-encryption '{"SSEKMS":{"KMSKeyArn":"arn:aws:kms:us-east-1:000000000000:key/rotated"}}'
+check "head shows the new key" aws s3api head-object --bucket photos --key secret.txt
+expect "new key" '.ServerSideEncryption == "aws:kms" and .SSEKMSKeyId == "arn:aws:kms:us-east-1:000000000000:key/rotated"'
+check "get-object-torrent" aws s3api get-object-torrent --bucket photos --key secret.txt "$work/secret.torrent"
+check "torrent names the file" grep -q "4:name10:secret.txt" "$work/secret.torrent"
+check "put-bucket-abac" aws s3api put-bucket-abac --bucket photos --abac-status Status=Enabled
+check "get-bucket-abac" aws s3api get-bucket-abac --bucket photos
+expect "abac on" '.AbacStatus.Status == "Enabled"'
+refuse "bucket tags locked while ABAC is on" InvalidRequest aws s3api delete-bucket-tagging --bucket photos
+check "put-bucket-abac off" aws s3api put-bucket-abac --bucket photos --abac-status Status=Disabled
+
 check "put-bucket-metrics-configuration" aws s3api put-bucket-metrics-configuration --bucket photos --id all --metrics-configuration '{"Id":"all"}'
 check "list-bucket-metrics-configurations" aws s3api list-bucket-metrics-configurations --bucket photos
 expect "metrics configuration" '.MetricsConfigurationList[0].Id == "all"'

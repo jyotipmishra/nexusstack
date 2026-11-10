@@ -322,6 +322,11 @@ type upload struct {
 	contentEncoding   string
 	// fallback is the algorithm used when the request names none.
 	fallback string
+	// limit, if set, is the most bytes the decoded contents may hold.
+	limit int64
+	// copy, if set, receives the decoded contents as they're stored, for checks on small
+	// uploads that need to see them.
+	copy io.Writer
 }
 
 // received is an upload once it's stored and checked.
@@ -364,6 +369,13 @@ func (s *Service) receive(ctx context.Context, u upload) (received, error) {
 		chunks = newChunkedReader(body)
 		body = chunks
 	}
+	if u.limit > 0 {
+		// One byte more than the limit is enough to tell that the contents are too large.
+		body = io.LimitReader(body, u.limit+1)
+	}
+	if u.copy != nil {
+		body = io.TeeReader(body, u.copy)
+	}
 	h := checksums[expect.algorithm]()
 	ref, err := s.blobs.Put(io.TeeReader(body, h))
 	if err != nil {
@@ -371,11 +383,14 @@ func (s *Service) receive(ctx context.Context, u upload) (received, error) {
 		var e *awserr.Error
 		switch {
 		case errors.As(err, &tooLarge):
-			return received{}, s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
+			return received{}, entityTooLarge()
 		case errors.As(err, &e):
 			return received{}, e
 		}
 		return received{}, err
+	}
+	if u.limit > 0 && ref.Size > u.limit {
+		return received{}, entityTooLarge()
 	}
 	if chunked {
 		if declared := headers.Get("X-Amz-Decoded-Content-Length"); declared != "" && declared != strconv.FormatInt(ref.Size, 10) {
@@ -396,6 +411,10 @@ func (s *Service) receive(ctx context.Context, u upload) (received, error) {
 		return received{}, s3Error("BadDigest", http.StatusBadRequest, "The Content-MD5 you specified did not match what we received.")
 	}
 	return received{ref: ref, checksumAlgorithm: expect.algorithm, checksum: got}, nil
+}
+
+func entityTooLarge() error {
+	return s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
 }
 
 // writeConditions are the conditional headers of a write.
@@ -490,7 +509,7 @@ func (s *Service) PutObject(ctx context.Context, in *gen.PutObjectRequest) (*gen
 	case in.WriteOffsetBytes != nil:
 		return nil, awserr.Unsupported("Appending to objects")
 	case in.ContentLength != nil && *in.ContentLength > maxObjectSize:
-		return nil, s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
+		return nil, entityTooLarge()
 	}
 	if err := firstError(checkKey(in.Key), checkWrite(b, opts), checkWriteConditions(conditions)); err != nil {
 		return nil, err

@@ -170,7 +170,7 @@ func (s *Service) UploadPart(ctx context.Context, in *gen.UploadPartRequest) (*g
 	case in.SSECustomerAlgorithm+in.SSECustomerKey != "":
 		return nil, awserr.Unsupported("Server-side encryption with customer keys")
 	case in.ContentLength != nil && *in.ContentLength > maxPartSize:
-		return nil, s3Error("EntityTooLarge", http.StatusBadRequest, "Your proposed upload exceeds the maximum allowed size")
+		return nil, entityTooLarge()
 	}
 	if err := checkPartNumber(in.PartNumber); err != nil {
 		return nil, err

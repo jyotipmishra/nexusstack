@@ -44,7 +44,11 @@ func (s *Service) GetBucketTagging(ctx context.Context, in *gen.GetBucketTagging
 
 // PutBucketTagging replaces a bucket's tags.
 func (s *Service) PutBucketTagging(ctx context.Context, in *gen.PutBucketTaggingRequest) (*gen.Unit, error) {
-	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := abacTagged(b); err != nil {
 		return nil, err
 	}
 	if err := requireChecksum(ctx, in.ChecksumAlgorithm); err != nil {
@@ -58,7 +62,11 @@ func (s *Service) PutBucketTagging(ctx context.Context, in *gen.PutBucketTagging
 
 // DeleteBucketTagging removes a bucket's tags.
 func (s *Service) DeleteBucketTagging(ctx context.Context, in *gen.DeleteBucketTaggingRequest) (*gen.Unit, error) {
-	if _, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false); err != nil {
+	b, err := s.findBucket(ctx, in.Bucket, in.ExpectedBucketOwner, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := abacTagged(b); err != nil {
 		return nil, err
 	}
 	return &gen.Unit{}, s.setBucketTags(ctx, in.Bucket, nil)

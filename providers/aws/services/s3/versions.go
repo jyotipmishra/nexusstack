@@ -129,7 +129,7 @@ func insertObject(ctx context.Context, tx *sql.Tx, o object) (object, error) {
 	return o, nil
 }
 
-// removeVersion deletes one version and its parts.
+// removeVersion deletes one version with its parts and the state kept beside it.
 func removeVersion(ctx context.Context, tx *sql.Tx, bucket, key, version string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM objects WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
 		return err
@@ -141,6 +141,10 @@ func removeVersion(ctx context.Context, tx *sql.Tx, bucket, key, version string)
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM object_restores WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
+		return err
+	}
+	// Annotations belong to the version, so they go with it.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM object_annotations WHERE bucket = ? AND key = ? AND version = ?`, bucket, key, version); err != nil {
 		return err
 	}
 	return deleteParts(ctx, tx, bucket, key, version)

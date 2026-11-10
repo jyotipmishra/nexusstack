@@ -296,7 +296,8 @@ func TestRestXMLBindings(t *testing.T) {
   "who":{"target":"a.b#S","traits":{"smithy.api#required":{}}},"kind":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:type"}},
   "plain":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{}}},
   "role":{"target":"a.b#S","traits":{"smithy.api#xmlAttribute":{},"smithy.api#xmlName":"xsi:role","smithy.api#required":{}}}},"traits":{"smithy.api#xmlName":"Tagging"}},
-"a.b#Other":{"type":"structure","members":{"v":{"target":"a.b#S"}}},
+"a.b#Other":{"type":"structure","members":{"v":{"target":"a.b#S"},"choice":{"target":"a.b#Choice"}}},
+"a.b#Choice":{"type":"union","members":{"kms":{"target":"a.b#S","traits":{"smithy.api#xmlName":"SSE-KMS"}}}},
 "a.b#GetIn":{"type":"structure","members":{
   "Bucket":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
   "Key":{"target":"a.b#S","traits":{"smithy.api#httpLabel":{},"smithy.api#required":{}}},
@@ -357,6 +358,8 @@ func TestRestXMLBindings(t *testing.T) {
 		"Names []string `json:\"names,omitempty\" xml:\"names>Name,omitempty\"`",
 		"Flat []string `json:\"flat,omitempty\" xml:\"flat,omitempty\"`",
 		"Who string `json:\"who\" xml:\"who\"`",
+		// A union's members are pointers, told apart by presence, and keep their XML names.
+		"Kms *string `json:\"kms,omitempty\" xml:\"SSE-KMS,omitempty\"`",
 		"Kind string `json:\"kind,omitempty\" xml:\"http://www.w3.org/2001/XMLSchema-instance type,attr,omitempty\"`",
 		"Plain string `json:\"plain,omitempty\" xml:\"plain,attr,omitempty\"`",
 		"Filter string `json:\"Filter,omitempty\" xml:\"Filter,omitempty\"`",

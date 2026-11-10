@@ -495,6 +495,8 @@ func TestImpliedID(t *testing.T) {
 		{"PUT", "/b/k?partNumber=1&uploadId=u", "src/k", "UploadPartCopy"},
 		{"GET", "/b/k", "", "GetObject"},
 		{"GET", "/b/k?uploadId=u", "", "ListParts"},
+		{"GET", "/b/k?annotation&annotationName=n", "", "GetObjectAnnotation"},
+		{"GET", "/b/k?annotation", "", "ListObjectAnnotations"},
 		{"DELETE", "/b/k", "", "DeleteObject"},
 		{"DELETE", "/b/k?uploadId=u", "", "AbortMultipartUpload"},
 		{"POST", "/b/k?uploadId=u", "", ""},
