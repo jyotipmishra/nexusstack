@@ -258,11 +258,12 @@ func TestSendValidation(t *testing.T) {
 		in   gen.SendMessageRequest
 		want string
 	}{
-		{gen.SendMessageRequest{QueueUrl: url, MessageAttributes: map[string]gen.MessageAttributeValue{"a": {}}}, "NotImplemented"},
-		{gen.SendMessageRequest{QueueUrl: url, MessageSystemAttributes: map[string]gen.MessageSystemAttributeValue{"a": {}}}, "NotImplemented"},
-		{gen.SendMessageRequest{QueueUrl: url, MessageGroupId: "g"}, "NotImplemented"},
-		{gen.SendMessageRequest{QueueUrl: url, MessageDeduplicationId: "d"}, "NotImplemented"},
-		{gen.SendMessageRequest{QueueUrl: url, DelaySeconds: ptr(int32(901))}, "InvalidParameterValue"},
+		{gen.SendMessageRequest{QueueUrl: url}, "MissingParameter"},
+		{gen.SendMessageRequest{QueueUrl: url, MessageBody: "x", MessageDeduplicationId: "d"}, "InvalidParameterValue"},
+		{gen.SendMessageRequest{QueueUrl: url, MessageBody: "x", DelaySeconds: ptr(int32(901))}, "InvalidParameterValue"},
+		{gen.SendMessageRequest{QueueUrl: url, MessageBody: "bell\x07"}, "InvalidMessageContents"},
+		{gen.SendMessageRequest{QueueUrl: url, MessageBody: "bad\xff"}, "InvalidMessageContents"},
+		{gen.SendMessageRequest{QueueUrl: url, MessageBody: "\ufffe"}, "InvalidMessageContents"},
 		{gen.SendMessageRequest{QueueUrl: "http://bad host/q"}, "QueueDoesNotExist"},
 		{gen.SendMessageRequest{QueueUrl: "http://[::1"}, "QueueDoesNotExist"},
 	} {
@@ -593,7 +594,9 @@ func exec(t *testing.T, db *sql.DB, statements ...string) {
 
 func TestDatabaseFailuresReachTheCaller(t *testing.T) {
 	const dropMessages = "DROP TABLE messages"
-	const nullableMessages = `CREATE TABLE messages (seq INTEGER PRIMARY KEY, queue_id INT, id TEXT, body TEXT, md5 TEXT, visible_at INT, receipt TEXT, receive_count INT, expires_at INT)`
+	const nullableMessages = `CREATE TABLE messages (seq INTEGER PRIMARY KEY, queue_id INT, id TEXT, body TEXT, md5 TEXT, visible_at INT, receipt TEXT, receive_count INT,
+		expires_at INT, attributes TEXT, attributes_md5 TEXT, system_attributes TEXT, system_md5 TEXT, sent_at INT, first_received INT, received_at INT, sender TEXT,
+		group_id TEXT, dlq_source TEXT)`
 	const failUpdates = `CREATE TRIGGER fail BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'injected'); END`
 	send := func(e *env, url string) error {
 		_, err := e.s.SendMessage(e.ctx, &gen.SendMessageRequest{QueueUrl: url, MessageBody: "x"})
@@ -1070,6 +1073,11 @@ func TestMessagesFromEvents(t *testing.T) {
 	}
 	if got := e.receive(t, url, 10); len(got) != 1 || got[0].Body != `{"Records":[]}` {
 		t.Fatalf("%+v", got)
+	}
+	// A message that can't be stored, or a queue that can't be read, fails delivery.
+	exec(t, s.db, `CREATE TRIGGER fail BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+	if err := s.deliver(ctx, events.Event{Subject: "arn:aws:sqs:us-east-1:111:events", Data: []byte("x")}); err == nil {
+		t.Fatal("a message that can't be stored didn't fail delivery")
 	}
 	exec(t, s.db, "PRAGMA foreign_keys = OFF", "DROP TABLE queues")
 	if err := s.deliver(ctx, events.Event{Subject: "arn:aws:sqs:us-east-1:111:events"}); err == nil {

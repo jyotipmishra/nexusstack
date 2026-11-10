@@ -1,17 +1,13 @@
 // Package sqs implements the behavior of Amazon SQS on top of the shared kernel.
 //
-// Known gaps, so the level for these operations is partial: standard queues only, no
-// message attributes, and policies are kept but not enforced. Unsupported inputs return a
-// clear error.
+// Known gaps, so the level for these operations is partial: standard queues only, and
+// policies are kept but not enforced. Unsupported inputs return a clear error.
 package sqs
 
 import (
 	"context"
-	"crypto/md5" //nolint:gosec // SQS's API specifies MD5 for body checksums.
-	"crypto/rand"
 	"database/sql"
 	_ "embed" // For conformance.json.
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -25,7 +21,6 @@ import (
 
 	"github.com/jyotipmishra/nexusstack/kernel"
 	"github.com/jyotipmishra/nexusstack/kernel/clock"
-	"github.com/jyotipmishra/nexusstack/kernel/events"
 	"github.com/jyotipmishra/nexusstack/kernel/scheduler"
 	"github.com/jyotipmishra/nexusstack/kernel/store"
 	"github.com/jyotipmishra/nexusstack/providers/aws/awserr"
@@ -91,6 +86,17 @@ ALTER TABLE queues ADD COLUMN sqs_sse INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE queues ADD COLUMN created INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE queues ADD COLUMN modified INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE queues ADD COLUMN tags TEXT NOT NULL DEFAULT '{}';
+`, `
+ALTER TABLE messages ADD COLUMN attributes TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN attributes_md5 TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN system_attributes TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN system_md5 TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN sent_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN first_received INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN received_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN sender TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN dlq_source TEXT NOT NULL DEFAULT '';
 `}
 
 //go:embed conformance.json
@@ -123,39 +129,6 @@ func (s *Service) QueueExists(ctx context.Context, account, region, name string)
 	var exists bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM queues WHERE account = ? AND region = ? AND name = ?)`, account, region, name).Scan(&exists)
 	return exists, err
-}
-
-// deliver puts an event's data in the queue its subject names. An event for a queue that
-// no longer exists is dropped, as AWS drops messages it can't deliver.
-func (s *Service) deliver(ctx context.Context, ev events.Event) error {
-	parts := strings.Split(ev.Subject, ":")
-	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "sqs" {
-		return nil
-	}
-	var q queue
-	err := s.db.QueryRowContext(ctx, `SELECT id, delay, retention FROM queues WHERE account = ? AND region = ? AND name = ?`, parts[4], parts[3], parts[5]).
-		Scan(&q.id, &q.delay, &q.retention)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	_, _, err = s.enqueue(ctx, q, string(ev.Data), q.delay)
-	return err
-}
-
-// enqueue adds a message to a queue, and wakes anyone waiting for one.
-func (s *Service) enqueue(ctx context.Context, q queue, body string, delay int32) (id, sum string, err error) {
-	id, sum, now := rand.Text(), checksum(body), s.nowMillis()
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		q.id, id, body, sum, now+int64(delay)*1000, now+int64(q.retention)*1000)
-	if err != nil {
-		return "", "", err
-	}
-	s.wake(q.id)
-	return id, sum, nil
 }
 
 // New returns an SQS service, ready to be started.
@@ -277,14 +250,14 @@ type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-func between(name string, value, low, high int32) error {
+func between(name string, value, low, high int32) *awserr.Error {
 	if value < low || value > high {
 		return awsjson.InvalidParameter(name + " must be between " + strconv.Itoa(int(low)) + " and " + strconv.Itoa(int(high)))
 	}
 	return nil
 }
 
-func inRange(name string, value, limit int32) error { return between(name, value, 0, limit) }
+func inRange(name string, value, limit int32) *awserr.Error { return between(name, value, 0, limit) }
 
 // CreateQueue creates a queue. Repeating a call with the same attributes succeeds, and its
 // tags are then ignored, as on AWS.
@@ -405,194 +378,6 @@ func (s *Service) PurgeQueue(ctx context.Context, in *gen.PurgeQueueRequest) (*g
 		return nil, err
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE queue_id = ?`, q.id); err != nil {
-		return nil, err
-	}
-	return &gen.Unit{}, nil
-}
-
-func checksum(body string) string {
-	sum := md5.Sum([]byte(body)) //nolint:gosec // Required by the SQS API, not used for security.
-	return hex.EncodeToString(sum[:])
-}
-
-// SendMessage stores a message. It's committed before the client gets its response.
-func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (*gen.SendMessageResult, error) {
-	switch {
-	case len(in.MessageAttributes) > 0, len(in.MessageSystemAttributes) > 0:
-		return nil, awsjson.Unsupported("Message attributes")
-	case in.MessageGroupId != "", in.MessageDeduplicationId != "":
-		return nil, awsjson.Unsupported("Message groups and deduplication")
-	}
-	q, err := s.lookup(ctx, in.QueueUrl)
-	if err != nil {
-		return nil, err
-	}
-	if len(in.MessageBody) > int(q.maxSize) {
-		return nil, awsjson.InvalidParameter("One or more parameters are invalid. Reason: Message must be shorter than " + strconv.Itoa(int(q.maxSize)) + " bytes.")
-	}
-	delay := q.delay
-	if in.DelaySeconds != nil {
-		delay = *in.DelaySeconds
-		if err := inRange("DelaySeconds", delay, maxDelay); err != nil {
-			return nil, err
-		}
-	}
-	id, sum, err := s.enqueue(ctx, q, in.MessageBody, delay)
-	if err != nil {
-		return nil, err
-	}
-	return &gen.SendMessageResult{MessageId: id, MD5OfMessageBody: sum}, nil
-}
-
-type readyMessage struct {
-	seq int64
-	msg gen.Message
-}
-
-func selectReady(ctx context.Context, tx *sql.Tx, queueID, now int64, limit int32) ([]readyMessage, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT seq, id, body, md5 FROM messages
-		WHERE queue_id = ? AND visible_at <= ? AND expires_at > ? ORDER BY seq LIMIT ?`, queueID, now, now, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ready []readyMessage
-	for rows.Next() {
-		var m readyMessage
-		if err := rows.Scan(&m.seq, &m.msg.MessageId, &m.msg.Body, &m.msg.MD5OfBody); err != nil {
-			return nil, err
-		}
-		ready = append(ready, m)
-	}
-	return ready, rows.Err()
-}
-
-// wake tells long polls that a queue has a new message.
-func (s *Service) wake(queueID int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if ch, ok := s.changed[queueID]; ok {
-		close(ch)
-		delete(s.changed, queueID)
-	}
-}
-
-// changedSignal returns a channel that closes when the queue next gets a message.
-func (s *Service) changedSignal(queueID int64) <-chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ch, ok := s.changed[queueID]
-	if !ok {
-		ch = make(chan struct{})
-		s.changed[queueID] = ch
-	}
-	return ch
-}
-
-// ReceiveMessage returns ready messages and hides them for the visibility timeout. If there
-// are none and the caller allows a wait, it holds the request until a message arrives or
-// becomes visible, the wait ends, the client leaves or NexusStack begins shutting down.
-func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequest) (*gen.ReceiveMessageResult, error) {
-	limit := int32(1)
-	if in.MaxNumberOfMessages != nil {
-		limit = *in.MaxNumberOfMessages
-		if limit < 1 || limit > maxReceive {
-			return nil, awsjson.InvalidParameter("MaxNumberOfMessages must be between 1 and 10")
-		}
-	}
-	if in.WaitTimeSeconds != nil {
-		if err := inRange("WaitTimeSeconds", *in.WaitTimeSeconds, maxWait); err != nil {
-			return nil, err
-		}
-	}
-	q, err := s.lookup(ctx, in.QueueUrl)
-	if err != nil {
-		return nil, err
-	}
-	visibility := q.visibility
-	if in.VisibilityTimeout != nil {
-		visibility = *in.VisibilityTimeout
-		if err := inRange("VisibilityTimeout", visibility, maxVisibility); err != nil {
-			return nil, err
-		}
-	}
-	wait := q.wait
-	if in.WaitTimeSeconds != nil {
-		wait = *in.WaitTimeSeconds
-	}
-	deadline := s.clock.Now().Add(time.Duration(wait) * time.Second)
-	for {
-		// Taken before looking, so a message sent right after the look still wakes this call.
-		changed := s.changedSignal(q.id)
-		messages, err := s.receiveOnce(ctx, q.id, visibility, limit)
-		if err != nil {
-			return nil, err
-		}
-		out := &gen.ReceiveMessageResult{Messages: messages}
-		remaining := deadline.Sub(s.clock.Now())
-		if len(messages) > 0 || remaining <= 0 {
-			return out, nil
-		}
-		select {
-		case <-changed:
-		case <-s.clock.After(s.untilNextVisible(ctx, q.id, remaining)):
-		case <-ctx.Done():
-			return out, nil
-		case <-s.draining:
-			return out, nil
-		}
-	}
-}
-
-// untilNextVisible returns how long to wait before a hidden message reappears, capped at
-// remaining. If the lookup fails, the long poll simply waits for the whole remaining time.
-func (s *Service) untilNextVisible(ctx context.Context, queueID int64, remaining time.Duration) time.Duration {
-	now := s.nowMillis()
-	next := now + remaining.Milliseconds()
-	_ = s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MIN(visible_at), ?) FROM messages WHERE queue_id = ? AND visible_at > ? AND expires_at > ?`,
-		next, queueID, now, now).Scan(&next)
-	return min(time.Duration(next-now)*time.Millisecond, remaining)
-}
-
-// receiveOnce selects and hides ready messages in one transaction, so a message can't go to
-// two callers.
-func (s *Service) receiveOnce(ctx context.Context, queueID int64, visibility, limit int32) ([]gen.Message, error) {
-	var messages []gen.Message
-	now := s.nowMillis()
-	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		ready, err := selectReady(ctx, tx, queueID, now, limit)
-		if err != nil {
-			return err
-		}
-		for _, m := range ready {
-			m.msg.ReceiptHandle = rand.Text()
-			_, err := tx.ExecContext(ctx,
-				`UPDATE messages SET receipt = ?, visible_at = ?, receive_count = receive_count + 1 WHERE seq = ?`,
-				m.msg.ReceiptHandle, now+int64(visibility)*1000, m.seq)
-			if err != nil {
-				return err
-			}
-			messages = append(messages, m.msg)
-		}
-		return nil
-	})
-	return messages, err
-}
-
-// DeleteMessage deletes a received message. As on AWS, deleting one that's already
-// gone succeeds, but a malformed receipt handle is an error.
-func (s *Service) DeleteMessage(ctx context.Context, in *gen.DeleteMessageRequest) (*gen.Unit, error) {
-	q, err := s.lookup(ctx, in.QueueUrl)
-	if err != nil {
-		return nil, err
-	}
-	if !validReceipt.MatchString(in.ReceiptHandle) {
-		return nil, gen.NewReceiptHandleIsInvalidError("The receipt handle isn't valid")
-	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM messages WHERE queue_id = ? AND receipt = ?`, q.id, in.ReceiptHandle)
-	if err != nil {
 		return nil, err
 	}
 	return &gen.Unit{}, nil

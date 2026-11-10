@@ -202,3 +202,65 @@ func TestSDKQueueAttributesTagsAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSDKMessageAttributesBatchesAndDeadLetters(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := client(nx.Endpoint), context.Background()
+	dlq, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("jobs-dlq")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("jobs"), Attributes: map[string]string{
+		"RedrivePolicy": `{"deadLetterTargetArn":"arn:aws:sqs:us-east-1:000000000000:jobs-dlq","maxReceiveCount":1}`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The SDK checks the body and attribute checksums of sends and receives itself.
+	attrs := map[string]types.MessageAttributeValue{
+		"kind":     {DataType: aws.String("String"), StringValue: aws.String("resize")},
+		"priority": {DataType: aws.String("Number"), StringValue: aws.String("5")},
+		"thumb":    {DataType: aws.String("Binary"), BinaryValue: []byte{0xff, 0xd8}},
+	}
+	if _, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("image-1"), MessageAttributes: attrs}); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := c.SendMessageBatch(ctx, &sqs.SendMessageBatchInput{QueueUrl: q.QueueUrl, Entries: []types.SendMessageBatchRequestEntry{
+		{Id: aws.String("a"), MessageBody: aws.String("image-2"), MessageAttributes: attrs},
+		{Id: aws.String("b"), MessageBody: aws.String("image-3"), DelaySeconds: 901},
+	}})
+	if err != nil || len(batch.Successful) != 1 || len(batch.Failed) != 1 || aws.ToString(batch.Failed[0].Id) != "b" {
+		t.Fatalf("%+v %v", batch, err)
+	}
+	got, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, MaxNumberOfMessages: 10, MessageAttributeNames: []string{"All"},
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameAll}})
+	if err != nil || len(got.Messages) != 2 || aws.ToString(got.Messages[0].MessageAttributes["kind"].StringValue) != "resize" ||
+		got.Messages[0].Attributes["ApproximateReceiveCount"] != "1" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	// One message is handed back at once, and the other deleted.
+	changed, err := c.ChangeMessageVisibilityBatch(ctx, &sqs.ChangeMessageVisibilityBatchInput{QueueUrl: q.QueueUrl,
+		Entries: []types.ChangeMessageVisibilityBatchRequestEntry{{Id: aws.String("a"), ReceiptHandle: got.Messages[0].ReceiptHandle, VisibilityTimeout: 0}}})
+	if err != nil || len(changed.Successful) != 1 {
+		t.Fatalf("%+v %v", changed, err)
+	}
+	deleted, err := c.DeleteMessageBatch(ctx, &sqs.DeleteMessageBatchInput{QueueUrl: q.QueueUrl,
+		Entries: []types.DeleteMessageBatchRequestEntry{{Id: aws.String("b"), ReceiptHandle: got.Messages[1].ReceiptHandle}}})
+	if err != nil || len(deleted.Successful) != 1 {
+		t.Fatalf("%+v %v", deleted, err)
+	}
+	// Received once already, the message moves to the dead-letter queue on its next receive.
+	again, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl})
+	if err != nil || len(again.Messages) != 0 {
+		t.Fatalf("%+v %v", again, err)
+	}
+	dead, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: dlq.QueueUrl, MessageAttributeNames: []string{"All"},
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameDeadLetterQueueSourceArn}})
+	if err != nil || len(dead.Messages) != 1 || aws.ToString(dead.Messages[0].Body) != "image-1" ||
+		dead.Messages[0].Attributes["DeadLetterQueueSourceArn"] != "arn:aws:sqs:us-east-1:000000000000:jobs" {
+		t.Fatalf("%+v %v", dead, err)
+	}
+	if _, err := c.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{QueueUrl: dlq.QueueUrl, ReceiptHandle: dead.Messages[0].ReceiptHandle,
+		VisibilityTimeout: 300}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -6,6 +6,18 @@
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestPermissionErrors"]
     },
+    "ChangeMessageVisibility": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "errorTests": ["TestChangeMessageVisibility"]
+    },
+    "ChangeMessageVisibilityBatch": {
+      "level": "partial",
+      "gaps": "An entry without a timeout makes its message visible at once.",
+      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "errorTests": ["TestBatchValidation"]
+    },
     "CreateQueue": {
       "level": "partial",
       "gaps": "Standard queues only: FIFO queues and their attributes are rejected. Every other attribute is kept, and tags are set on a new queue. Policies are kept but not enforced, and KMS keys aren't checked, because there's no KMS service yet.",
@@ -17,6 +29,12 @@
       "gaps": "Not yet compared with real AWS.",
       "sdkTests": ["TestSDKRoundTrip"],
       "errorTests": ["TestDeleteMessage"]
+    },
+    "DeleteMessageBatch": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "errorTests": ["TestBatchValidation"]
     },
     "DeleteQueue": {
       "level": "partial",
@@ -38,7 +56,7 @@
     },
     "ListDeadLetterSourceQueues": {
       "level": "partial",
-      "gaps": "Messages aren't moved to dead-letter queues yet.",
+      "gaps": "Not yet compared with real AWS.",
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestListDeadLetterSourceQueues"]
     },
@@ -62,8 +80,8 @@
     },
     "ReceiveMessage": {
       "level": "partial",
-      "gaps": "Message attributes and system attributes aren't returned. ReceiveRequestAttemptId is ignored.",
-      "sdkTests": ["TestSDKRoundTrip"],
+      "gaps": "ReceiveRequestAttemptId is ignored, because it only applies to FIFO queues. A message moved to a dead-letter queue starts there with a receive count of zero.",
+      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters"],
       "errorTests": ["TestReceiveValidation"]
     },
     "RemovePermission": {
@@ -74,9 +92,15 @@
     },
     "SendMessage": {
       "level": "partial",
-      "gaps": "Message attributes, groups and deduplication are rejected.",
-      "sdkTests": ["TestSDKRoundTrip"],
+      "gaps": "Message attributes and the AWSTraceHeader system attribute are supported. MessageGroupId is kept on standard queues, but fair-queue scheduling isn't modelled. Deduplication IDs are refused, because FIFO queues aren't supported yet. SenderId is the caller's access key.",
+      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters"],
       "errorTests": ["TestSendValidation"]
+    },
+    "SendMessageBatch": {
+      "level": "partial",
+      "gaps": "Entries are checked as SendMessage checks them. Valid ones are stored together, in one transaction.",
+      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "errorTests": ["TestBatchValidation"]
     },
     "SetQueueAttributes": {
       "level": "partial",

@@ -86,6 +86,22 @@ check "receive-message" aws sqs receive-message --queue-url "$queue"
 expect "message body" '.Messages[0].Body == "{\"id\":1}"'
 receipt=$(printf '%s' "$out" | jq -r '.Messages[0].ReceiptHandle')
 check "delete-message" aws sqs delete-message --queue-url "$queue" --receipt-handle "$receipt"
+check "send-message with attributes" aws sqs send-message --queue-url "$queue" --message-body resize \
+	--message-attributes '{"kind":{"DataType":"String","StringValue":"image"},"size":{"DataType":"Number","StringValue":"42"}}'
+expect "attribute checksum" '.MD5OfMessageAttributes | length == 32'
+check "send-message-batch" aws sqs send-message-batch --queue-url "$queue" \
+	--entries '[{"Id":"a","MessageBody":"one"},{"Id":"b","MessageBody":"two","DelaySeconds":901}]'
+expect "batch results" '(.Successful | length) == 1 and .Failed[0].Id == "b"'
+check "receive with attributes" aws sqs receive-message --queue-url "$queue" --max-number-of-messages 10 \
+	--message-attribute-names All --message-system-attribute-names All
+expect "attributes returned" '(.Messages | length) == 2 and .Messages[0].MessageAttributes.kind.StringValue == "image" and .Messages[0].Attributes.ApproximateReceiveCount == "1"'
+first=$(printf '%s' "$out" | jq -r '.Messages[0].ReceiptHandle')
+second=$(printf '%s' "$out" | jq -r '.Messages[1].ReceiptHandle')
+check "change-message-visibility" aws sqs change-message-visibility --queue-url "$queue" --receipt-handle "$first" --visibility-timeout 300
+check "delete-message-batch" aws sqs delete-message-batch --queue-url "$queue" \
+	--entries '[{"Id":"a","ReceiptHandle":"'"$first"'"},{"Id":"b","ReceiptHandle":"'"$second"'"}]'
+expect "both deleted" '(.Successful | length) == 2'
+refuse "visibility of a deleted message" InvalidParameterValue aws sqs change-message-visibility --queue-url "$queue" --receipt-handle "$first" --visibility-timeout 10
 check "create-queue for dead letters" aws sqs create-queue --queue-name orders-dlq
 dlq=$(printf '%s' "$out" | jq -r .QueueUrl)
 check "set-queue-attributes" aws sqs set-queue-attributes --queue-url "$queue" --attributes \
