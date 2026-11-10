@@ -134,16 +134,6 @@ func TestSDKSeesTypedErrors(t *testing.T) {
 	}
 }
 
-func TestUnimplementedOperationFailsClearly(t *testing.T) {
-	nx := nexustest.Start(t)
-	c, ctx := client(nx.Endpoint), context.Background()
-	_, err := c.CancelMessageMoveTask(ctx, &sqs.CancelMessageMoveTaskInput{TaskHandle: aws.String("handle")})
-	var api smithy.APIError
-	if !errors.As(err, &api) || api.ErrorCode() != "NotImplemented" || !strings.Contains(api.ErrorMessage(), "isn't implemented in NexusStack") {
-		t.Fatalf("err = %v", err)
-	}
-}
-
 func TestSDKQueueAttributesTagsAndPermissions(t *testing.T) {
 	nx := nexustest.Start(t)
 	c, ctx := client(nx.Endpoint), context.Background()
@@ -313,6 +303,58 @@ func TestSDKFIFOQueues(t *testing.T) {
 	_, err = c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("no group")})
 	var api smithy.APIError
 	if !errors.As(err, &api) || api.ErrorCode() != "MissingParameter" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSDKMessageMoveTasks(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := client(nx.Endpoint), context.Background()
+	const dlqArn = "arn:aws:sqs:us-east-1:000000000000:emails-dlq"
+	if _, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("emails-dlq")}); err != nil {
+		t.Fatal(err)
+	}
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("emails"), Attributes: map[string]string{
+		"RedrivePolicy": `{"deadLetterTargetArn":"` + dlqArn + `","maxReceiveCount":1}`, "VisibilityTimeout": "0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("welcome")}); err != nil {
+		t.Fatal(err)
+	}
+	// Received once, the message moves to the dead-letter queue on its next receive.
+	for range 2 {
+		if _, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, err := c.StartMessageMoveTask(ctx, &sqs.StartMessageMoveTaskInput{SourceArn: aws.String(dlqArn)})
+	if err != nil || aws.ToString(started.TaskHandle) == "" {
+		t.Fatalf("%+v %v", started, err)
+	}
+	// The scheduler runs the task in the background, so the message returns shortly.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		tasks, err := c.ListMessageMoveTasks(ctx, &sqs.ListMessageMoveTasksInput{SourceArn: aws.String(dlqArn)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if aws.ToString(tasks.Results[0].Status) == "COMPLETED" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%+v", tasks.Results[0])
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	back, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl})
+	if err != nil || len(back.Messages) != 1 || aws.ToString(back.Messages[0].Body) != "welcome" {
+		t.Fatalf("%+v %v", back, err)
+	}
+	// A finished task can't be cancelled.
+	_, err = c.CancelMessageMoveTask(ctx, &sqs.CancelMessageMoveTaskInput{TaskHandle: started.TaskHandle})
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "InvalidParameterValue" {
 		t.Fatalf("err = %v", err)
 	}
 }

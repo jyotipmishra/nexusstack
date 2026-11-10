@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/jyotipmishra/nexusstack/internal/nexustest"
 )
@@ -145,5 +146,16 @@ func TestSDKIAMUsersAndKeys(t *testing.T) {
 	}
 	if _, err := c.DeleteUser(ctx, &iam.DeleteUserInput{UserName: aws.String("alice")}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An operation NexusStack hasn't built yet fails with a clear, typed error rather than a
+// confusing one.
+func TestUnimplementedOperationFailsClearly(t *testing.T) {
+	nx := nexustest.Start(t)
+	_, err := iamClient(nx.Endpoint).ListAccountAliases(context.Background(), &iam.ListAccountAliasesInput{})
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "NotImplemented" || !strings.Contains(api.ErrorMessage(), "isn't implemented in NexusStack") {
+		t.Fatalf("err = %v", err)
 	}
 }

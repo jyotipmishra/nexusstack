@@ -128,6 +128,21 @@ refuse "FIFO send needs a group" MissingParameter aws sqs send-message --queue-u
 check "receive from FIFO queue" aws sqs receive-message --queue-url "$fifo" --message-system-attribute-names MessageGroupId SequenceNumber
 expect "group and sequence" '.Messages[0].Attributes.MessageGroupId == "alice" and .Messages[0].Attributes.SequenceNumber == "'"$seq"'"'
 check "delete FIFO queue" aws sqs delete-queue --queue-url "$fifo"
+check "create-queue for redrive" aws sqs create-queue --queue-name mail-dlq
+mail_dlq=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "create-queue with a redrive policy" aws sqs create-queue --queue-name mail --attributes \
+	'{"VisibilityTimeout":"0","RedrivePolicy":"{\"deadLetterTargetArn\":\"arn:aws:sqs:us-east-1:000000000000:mail-dlq\",\"maxReceiveCount\":1}"}'
+mail=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "send for redrive" aws sqs send-message --queue-url "$mail" --message-body welcome
+check "receive once" aws sqs receive-message --queue-url "$mail"
+check "next receive moves it to the dead-letter queue" aws sqs receive-message --queue-url "$mail"
+check "start-message-move-task" aws sqs start-message-move-task --source-arn arn:aws:sqs:us-east-1:000000000000:mail-dlq
+check "move task completes" sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do aws --endpoint-url http://localhost:4750 --output json sqs list-message-move-tasks \
+	--source-arn arn:aws:sqs:us-east-1:000000000000:mail-dlq | grep -q COMPLETED && exit 0; sleep 1; done; exit 1"
+check "message is back" aws sqs receive-message --queue-url "$mail"
+expect "redriven" '.Messages[0].Body == "welcome"'
+check "delete redrive source" aws sqs delete-queue --queue-url "$mail"
+check "delete redrive dead letters" aws sqs delete-queue --queue-url "$mail_dlq"
 
 echo "DynamoDB"
 check "create-table" aws dynamodb create-table --table-name orders --billing-mode PAY_PER_REQUEST \

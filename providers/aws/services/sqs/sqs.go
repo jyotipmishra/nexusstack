@@ -121,6 +121,21 @@ CREATE TABLE receive_attempts (
 	expires_at INTEGER NOT NULL,
 	PRIMARY KEY (queue_id, attempt_id)
 );
+`, `
+CREATE TABLE move_tasks (
+	handle TEXT PRIMARY KEY,
+	queue_id INTEGER NOT NULL REFERENCES queues (id) ON DELETE CASCADE,
+	source_arn TEXT NOT NULL,
+	destination_arn TEXT NOT NULL,
+	rate INTEGER NOT NULL,
+	status TEXT NOT NULL,
+	to_move INTEGER NOT NULL,
+	moved INTEGER NOT NULL,
+	last_seq INTEGER NOT NULL,
+	started INTEGER NOT NULL,
+	failure TEXT NOT NULL
+);
+CREATE INDEX move_tasks_queue ON move_tasks (queue_id, started);
 `}
 
 //go:embed conformance.json
@@ -182,6 +197,7 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	s.db, s.clock, s.ops, s.draining = db, k.Clock, gen.Operations(s), k.Draining
 	k.Scheduler.Register(db)
 	k.Scheduler.Handle(expireTimerKind, s.expireMessages)
+	k.Scheduler.Handle(moveTimerKind, s.moveMessages)
 	if s.accepted != "" {
 		k.Events.Subscribe("sqs-queue-messages", s.accepted, s.deliver)
 	}

@@ -6,6 +6,12 @@
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestPermissionErrors"]
     },
+    "CancelMessageMoveTask": {
+      "level": "partial",
+      "gaps": "Cancelling is immediate, so tasks go straight to CANCELLED without CANCELLING.",
+      "sdkTests": ["TestSDKMessageMoveTasks"],
+      "errorTests": ["TestMoveTaskValidation"]
+    },
     "ChangeMessageVisibility": {
       "level": "partial",
       "gaps": "Not yet compared with real AWS.",
@@ -60,6 +66,12 @@
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestListDeadLetterSourceQueues"]
     },
+    "ListMessageMoveTasks": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": ["TestSDKMessageMoveTasks"],
+      "errorTests": ["TestMoveTaskValidation"]
+    },
     "ListQueueTags": {
       "level": "partial",
       "gaps": "Tags don't control access, because policies aren't enforced yet.",
@@ -107,6 +119,12 @@
       "gaps": "Changes apply at once, where AWS can take up to a minute. A queue's type can't change. Policies are kept but not enforced.",
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestSetQueueAttributes"]
+    },
+    "StartMessageMoveTask": {
+      "level": "partial",
+      "gaps": "Tasks run on the scheduler, a tick a second, at the requested rate or 500 messages a second. Only messages present when the task starts move, and ones in flight move once they're visible again. Moved messages keep their ID and attributes, and their retention starts again.",
+      "sdkTests": ["TestSDKMessageMoveTasks"],
+      "errorTests": ["TestMoveTaskValidation"]
     },
     "TagQueue": {
       "level": "partial",
