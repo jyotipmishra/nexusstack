@@ -198,6 +198,8 @@ func TestNotificationErrors(t *testing.T) {
 	e.notifications(t)
 	overlapping := q([]string{"s3:ObjectCreated:*"}, gen.FilterRule{Name: "prefix", Value: "a/"})
 	overlapping.QueueConfigurations = append(overlapping.QueueConfigurations, queueConfig("", []string{"s3:ObjectCreated:Put"}, gen.FilterRule{Name: "prefix", Value: "a/b"}))
+	// A FIFO queue that exists is still refused.
+	e.s.SetQueues(fakeQueues{names: map[string]bool{account + "/us-east-1/events": true, account + "/us-east-1/events.fifo": true}})
 	for _, tc := range []struct {
 		name string
 		c    *gen.NotificationConfiguration
@@ -208,6 +210,7 @@ func TestNotificationErrors(t *testing.T) {
 		{"two prefixes", q([]string{"s3:ObjectCreated:*"}, gen.FilterRule{Name: "prefix", Value: "a"}, gen.FilterRule{Name: "Prefix", Value: "b"})},
 		{"overlap", overlapping},
 		{"missing queue", &gen.NotificationConfiguration{QueueConfigurations: []gen.QueueConfiguration{{QueueArn: "arn:aws:sqs:us-east-1:" + account + ":nope", Events: []string{"s3:ObjectCreated:*"}}}}},
+		{"fifo queue", &gen.NotificationConfiguration{QueueConfigurations: []gen.QueueConfiguration{{QueueArn: "arn:aws:sqs:us-east-1:" + account + ":events.fifo", Events: []string{"s3:ObjectCreated:*"}}}}},
 		{"topic", &gen.NotificationConfiguration{TopicConfigurations: []gen.TopicConfiguration{{TopicArn: "arn:aws:sns:us-east-1:" + account + ":t", Events: []string{"s3:ObjectCreated:*"}}}}},
 		{"function", &gen.NotificationConfiguration{LambdaFunctionConfigurations: []gen.LambdaFunctionConfiguration{{LambdaFunctionArn: "arn:aws:lambda:us-east-1:" + account + ":function:f", Events: []string{"s3:ObjectCreated:*"}}}}},
 	} {

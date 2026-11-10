@@ -141,10 +141,10 @@ func (s *Service) checkNotifications(ctx context.Context, c *gen.NotificationCon
 }
 
 // destinationExists reports whether a destination exists. Only SQS queues can be
-// destinations here, because SNS and Lambda aren't built yet.
+// destinations here, because SNS and Lambda aren't built yet. As on AWS, FIFO queues can't be.
 func (s *Service) destinationExists(ctx context.Context, arn string) (bool, error) {
 	parts := strings.Split(arn, ":")
-	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "sqs" || s.queues == nil {
+	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "sqs" || strings.HasSuffix(parts[5], ".fifo") || s.queues == nil {
 		return false, nil
 	}
 	return s.queues.QueueExists(ctx, parts[4], parts[3], parts[5])

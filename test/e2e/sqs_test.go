@@ -264,3 +264,55 @@ func TestSDKMessageAttributesBatchesAndDeadLetters(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSDKFIFOQueues(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := client(nx.Endpoint), context.Background()
+	q, err := c.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: aws.String("payments.fifo"),
+		Attributes: map[string]string{"FifoQueue": "true", "ContentBasedDeduplication": "true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sequences []string
+	for _, m := range [][2]string{{"charge-1", "alice"}, {"charge-2", "alice"}, {"refund-1", "bob"}} {
+		out, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String(m[0]), MessageGroupId: aws.String(m[1])})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sequences = append(sequences, aws.ToString(out.SequenceNumber))
+	}
+	// Resending the same body within five minutes is deduplicated.
+	dup, err := c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("charge-1"), MessageGroupId: aws.String("alice")})
+	if err != nil || aws.ToString(dup.SequenceNumber) != sequences[0] {
+		t.Fatalf("%+v %v", dup, err)
+	}
+	// Alice's second charge waits while her first is in flight.
+	first, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, MaxNumberOfMessages: 1, ReceiveRequestAttemptId: aws.String("attempt-1")})
+	if err != nil || len(first.Messages) != 1 || aws.ToString(first.Messages[0].Body) != "charge-1" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	retry, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, MaxNumberOfMessages: 1, ReceiveRequestAttemptId: aws.String("attempt-1")})
+	if err != nil || len(retry.Messages) != 1 || aws.ToString(retry.Messages[0].ReceiptHandle) != aws.ToString(first.Messages[0].ReceiptHandle) {
+		t.Fatalf("%+v %v", retry, err)
+	}
+	others, err := c.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: q.QueueUrl, MaxNumberOfMessages: 10,
+		MessageSystemAttributeNames: []types.MessageSystemAttributeName{types.MessageSystemAttributeNameMessageGroupId, types.MessageSystemAttributeNameSequenceNumber}})
+	if err != nil || len(others.Messages) != 1 || aws.ToString(others.Messages[0].Body) != "refund-1" || others.Messages[0].Attributes["MessageGroupId"] != "bob" ||
+		others.Messages[0].Attributes["SequenceNumber"] != sequences[2] {
+		t.Fatalf("%+v %v", others, err)
+	}
+	// A batch reports sequence numbers, and deduplicates within itself.
+	batch, err := c.SendMessageBatch(ctx, &sqs.SendMessageBatchInput{QueueUrl: q.QueueUrl, Entries: []types.SendMessageBatchRequestEntry{
+		{Id: aws.String("a"), MessageBody: aws.String("charge-3"), MessageGroupId: aws.String("carol")},
+		{Id: aws.String("b"), MessageBody: aws.String("charge-3"), MessageGroupId: aws.String("carol")},
+	}})
+	if err != nil || len(batch.Successful) != 2 || aws.ToString(batch.Successful[0].SequenceNumber) == "" ||
+		aws.ToString(batch.Successful[0].MessageId) != aws.ToString(batch.Successful[1].MessageId) {
+		t.Fatalf("%+v %v", batch, err)
+	}
+	_, err = c.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: q.QueueUrl, MessageBody: aws.String("no group")})
+	var api smithy.APIError
+	if !errors.As(err, &api) || api.ErrorCode() != "MissingParameter" {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -119,7 +119,14 @@ func TestCreateQueueValidation(t *testing.T) {
 		name, want string
 		attrs      map[string]string
 	}{
-		{"a.fifo", "NotImplemented", nil},
+		{"a.fifo", "InvalidParameterValue", nil},
+		{"a", "InvalidParameterValue", map[string]string{"FifoQueue": "true"}},
+		{strings.Repeat("x", 76) + ".fifo", "InvalidParameterValue", map[string]string{"FifoQueue": "true"}},
+		{"a.fifo", "InvalidAttributeValue", map[string]string{"FifoQueue": "yes"}},
+		{"a.fifo", "InvalidAttributeValue", map[string]string{"FifoQueue": "true", "ContentBasedDeduplication": "maybe"}},
+		{"a.fifo", "InvalidAttributeValue", map[string]string{"FifoQueue": "true", "DeduplicationScope": "global"}},
+		{"a.fifo", "InvalidAttributeValue", map[string]string{"FifoQueue": "true", "FifoThroughputLimit": "unlimited"}},
+		{"q", "InvalidAttributeName", map[string]string{"ContentBasedDeduplication": "true"}},
 		{"bad name", "InvalidParameterValue", nil},
 		{strings.Repeat("x", 81), "InvalidParameterValue", nil},
 		{"q", "InvalidAttributeValue", map[string]string{"VisibilityTimeout": "soon"}},
@@ -147,7 +154,6 @@ func TestCreateQueueValidation(t *testing.T) {
 		{"q", "InvalidAttributeValue", map[string]string{"RedriveAllowPolicy": `{"redrivePermission":"allowAll","sourceQueueArns":["arn:aws:sqs:us-east-1:111:a"]}`}},
 		{"q", "InvalidAttributeValue", map[string]string{"RedriveAllowPolicy": `{"redrivePermission":"byQueue"}`}},
 		{"q", "InvalidAttributeValue", map[string]string{"RedriveAllowPolicy": `{"redrivePermission":"byQueue","sourceQueueArns":["bad"]}`}},
-		{"q", "InvalidAttributeName", map[string]string{"FifoQueue": "true"}},
 		{"q", "InvalidAttributeName", map[string]string{"Colour": "blue"}},
 	} {
 		_, err := e.s.CreateQueue(e.ctx, &gen.CreateQueueRequest{QueueName: tc.name, Attributes: tc.attrs})
@@ -596,7 +602,7 @@ func TestDatabaseFailuresReachTheCaller(t *testing.T) {
 	const dropMessages = "DROP TABLE messages"
 	const nullableMessages = `CREATE TABLE messages (seq INTEGER PRIMARY KEY, queue_id INT, id TEXT, body TEXT, md5 TEXT, visible_at INT, receipt TEXT, receive_count INT,
 		expires_at INT, attributes TEXT, attributes_md5 TEXT, system_attributes TEXT, system_md5 TEXT, sent_at INT, first_received INT, received_at INT, sender TEXT,
-		group_id TEXT, dlq_source TEXT)`
+		group_id TEXT, dlq_source TEXT, dedup_id TEXT)`
 	const failUpdates = `CREATE TRIGGER fail BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'injected'); END`
 	send := func(e *env, url string) error {
 		_, err := e.s.SendMessage(e.ctx, &gen.SendMessageRequest{QueueUrl: url, MessageBody: "x"})

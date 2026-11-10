@@ -118,6 +118,16 @@ check "untag-queue" aws sqs untag-queue --queue-url "$queue" --tag-keys team
 check "add-permission" aws sqs add-permission --queue-url "$queue" --label partner --aws-account-ids 222222222222 --actions SendMessage
 check "remove-permission" aws sqs remove-permission --queue-url "$queue" --label partner
 check "delete-queue for dead letters" aws sqs delete-queue --queue-url "$dlq"
+check "create FIFO queue" aws sqs create-queue --queue-name payments.fifo --attributes FifoQueue=true,ContentBasedDeduplication=true
+fifo=$(printf '%s' "$out" | jq -r .QueueUrl)
+check "send to FIFO queue" aws sqs send-message --queue-url "$fifo" --message-body charge-1 --message-group-id alice
+seq=$(printf '%s' "$out" | jq -r .SequenceNumber)
+check "duplicate is dropped" aws sqs send-message --queue-url "$fifo" --message-body charge-1 --message-group-id alice
+expect "same sequence" '.SequenceNumber == "'"$seq"'"'
+refuse "FIFO send needs a group" MissingParameter aws sqs send-message --queue-url "$fifo" --message-body x
+check "receive from FIFO queue" aws sqs receive-message --queue-url "$fifo" --message-system-attribute-names MessageGroupId SequenceNumber
+expect "group and sequence" '.Messages[0].Attributes.MessageGroupId == "alice" and .Messages[0].Attributes.SequenceNumber == "'"$seq"'"'
+check "delete FIFO queue" aws sqs delete-queue --queue-url "$fifo"
 
 echo "DynamoDB"
 check "create-table" aws dynamodb create-table --table-name orders --billing-mode PAY_PER_REQUEST \

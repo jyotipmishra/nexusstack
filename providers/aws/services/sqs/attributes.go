@@ -24,7 +24,8 @@ const (
 
 // attributeColumns are the queues columns that hold the attributes, in the order
 // attributes.values lists them.
-const attributeColumns = `visibility, delay, retention, wait, max_size, policy, redrive_policy, redrive_allow_policy, kms_key, kms_reuse, sqs_sse`
+const attributeColumns = `visibility, delay, retention, wait, max_size, policy, redrive_policy, redrive_allow_policy, kms_key, kms_reuse, sqs_sse,
+	fifo, content_dedup, dedup_scope, throughput`
 
 // attributes are a queue's settable attributes. Policies are kept as JSON: the access
 // policy as sent, and the redrive policies in the form SQS returns them.
@@ -34,16 +35,36 @@ type attributes struct {
 	kmsKey                                      string
 	kmsReuse                                    int32
 	sqsSSE                                      bool
+	// A FIFO queue deduplicates within a scope, the queue or the message group, by ID or,
+	// with content-based deduplication, by body. The throughput limit is kept, not modelled.
+	fifo, contentDedup     bool
+	dedupScope, throughput string
 }
 
 // defaultAttributes are a new queue's attributes. As on AWS, it's encrypted with SQS-owned keys.
 func defaultAttributes() attributes {
-	return attributes{visibility: defaultVisibility, retention: defaultRetention, maxSize: defaultMaxSize, kmsReuse: defaultKMSReuse, sqsSSE: true}
+	return attributes{visibility: defaultVisibility, retention: defaultRetention, maxSize: defaultMaxSize, kmsReuse: defaultKMSReuse, sqsSSE: true,
+		dedupScope: scopeQueue, throughput: perQueue}
 }
 
 func (a attributes) values() []any {
-	return []any{a.visibility, a.delay, a.retention, a.wait, a.maxSize, a.policy, a.redrive, a.redriveAllow, a.kmsKey, a.kmsReuse, a.sqsSSE}
+	return []any{a.visibility, a.delay, a.retention, a.wait, a.maxSize, a.policy, a.redrive, a.redriveAllow, a.kmsKey, a.kmsReuse, a.sqsSSE,
+		a.fifo, a.contentDedup, a.dedupScope, a.throughput}
 }
+
+// targets are where a row of attributeColumns is scanned to.
+func (a *attributes) targets() []any {
+	return []any{&a.visibility, &a.delay, &a.retention, &a.wait, &a.maxSize, &a.policy, &a.redrive, &a.redriveAllow, &a.kmsKey, &a.kmsReuse, &a.sqsSSE,
+		&a.fifo, &a.contentDedup, &a.dedupScope, &a.throughput}
+}
+
+// The values of DeduplicationScope and FifoThroughputLimit.
+const (
+	scopeQueue        = "queue"
+	scopeGroup        = "messageGroup"
+	perQueue          = "perQueue"
+	perMessageGroupID = "perMessageGroupId"
+)
 
 // readOnlyAttributes are reported by GetQueueAttributes but can't be set.
 var readOnlyAttributes = []string{"ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible", "ApproximateNumberOfMessagesDelayed",
@@ -53,8 +74,37 @@ var readOnlyAttributes = []string{"ApproximateNumberOfMessages", "ApproximateNum
 var settableAttributes = []string{"DelaySeconds", "MaximumMessageSize", "MessageRetentionPeriod", "Policy", "ReceiveMessageWaitTimeSeconds",
 	"VisibilityTimeout", "RedrivePolicy", "RedriveAllowPolicy", "KmsMasterKeyId", "KmsDataKeyReusePeriodSeconds", "SqsManagedSseEnabled"}
 
-// fifoAttributes belong to FIFO queues, which aren't supported yet.
+// fifoAttributes belong to FIFO queues. Standard queues neither take nor report them.
 var fifoAttributes = []string{"FifoQueue", "ContentBasedDeduplication", "DeduplicationScope", "FifoThroughputLimit"}
+
+// checkFIFOAttributes refuses FIFO attributes for a standard queue, as AWS doesn't know them
+// there. FifoQueue=false is allowed, since it describes a standard queue.
+func checkFIFOAttributes(a attributes, attrs map[string]string) error {
+	if a.fifo {
+		return nil
+	}
+	for _, name := range fifoAttributes[1:] {
+		if _, ok := attrs[name]; ok {
+			return unknownAttribute(name)
+		}
+	}
+	return nil
+}
+
+func parseBool(name, value string) (bool, error) {
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, invalidValue(name)
+	}
+	return b, nil
+}
+
+func parseChoice(name, value string, choices ...string) (string, error) {
+	if !slices.Contains(choices, value) {
+		return "", invalidValue(name)
+	}
+	return value, nil
+}
 
 func invalidValue(name string) error {
 	return gen.NewInvalidAttributeValueError("Invalid value for the parameter " + name + ".")
@@ -169,16 +219,17 @@ func parseAttributes(base attributes, attrs map[string]string) (attributes, erro
 		case "KmsMasterKeyId":
 			out.kmsKey = value
 		case "SqsManagedSseEnabled":
-			out.sqsSSE, err = strconv.ParseBool(value)
-			if err != nil {
-				err = invalidValue(name)
-			}
+			out.sqsSSE, err = parseBool(name, value)
+		case "FifoQueue":
+			out.fifo, err = parseBool(name, value)
+		case "ContentBasedDeduplication":
+			out.contentDedup, err = parseBool(name, value)
+		case "DeduplicationScope":
+			out.dedupScope, err = parseChoice(name, value, scopeQueue, scopeGroup)
+		case "FifoThroughputLimit":
+			out.throughput, err = parseChoice(name, value, perQueue, perMessageGroupID)
 		default:
-			if slices.Contains(fifoAttributes, name) {
-				err = gen.NewInvalidAttributeNameError("The attribute " + name + " applies to FIFO queues, which aren't supported yet.")
-			} else {
-				err = unknownAttribute(name)
-			}
+			err = unknownAttribute(name)
 		}
 		if err != nil {
 			return attributes{}, err
@@ -200,8 +251,10 @@ func parseAttributes(base attributes, attrs map[string]string) (attributes, erro
 }
 
 // checkRedrive checks that a redrive policy's dead-letter queue exists in the same account
-// and region, and that its redrive allow policy lets the source queue use it.
-func (s *Service) checkRedrive(ctx context.Context, account, region, source, redrive string) error {
+// and region, is of the same type as the source queue, and that its redrive allow policy
+// lets the source queue use it.
+func (s *Service) checkRedrive(ctx context.Context, account, region, source string, a attributes) error {
+	redrive := a.redrive
 	if redrive == "" {
 		return nil
 	}
@@ -217,6 +270,9 @@ func (s *Service) checkRedrive(ctx context.Context, account, region, source, red
 			return gen.NewInvalidAttributeValueError("Value " + redrive + " for parameter RedrivePolicy is invalid. Reason: Dead letter target does not exist.")
 		}
 		return err
+	}
+	if dlq.fifo != a.fifo {
+		return gen.NewInvalidAttributeValueError("Value " + redrive + " for parameter RedrivePolicy is invalid. Reason: The dead-letter queue of a FIFO queue must also be a FIFO queue, and that of a standard queue a standard queue.")
 	}
 	var allow redriveAllowPolicy
 	if dlq.redriveAllow != "" {
@@ -234,14 +290,13 @@ func (s *Service) GetQueueAttributes(ctx context.Context, in *gen.GetQueueAttrib
 	if err != nil {
 		return nil, err
 	}
-	all := append(slices.Clone(settableAttributes), readOnlyAttributes...)
+	// A standard queue has no FIFO attributes, so asking for them returns nothing.
+	all := slices.Concat(settableAttributes, readOnlyAttributes, fifoAttributes)
 	var wanted []string
 	for _, name := range in.AttributeNames {
 		switch {
 		case name == "All":
 			wanted = all
-		case slices.Contains(fifoAttributes, name):
-			// A standard queue has none of these, so asking for them returns nothing.
 		case !slices.Contains(all, name):
 			return nil, unknownAttribute(name)
 		default:
@@ -286,6 +341,10 @@ func (s *Service) attributeValues(ctx context.Context, q queue) (map[string]stri
 	if q.kmsKey != "" {
 		values["KmsDataKeyReusePeriodSeconds"] = n(q.kmsReuse)
 	}
+	if q.fifo {
+		values["FifoQueue"], values["ContentBasedDeduplication"] = "true", strconv.FormatBool(q.contentDedup)
+		values["DeduplicationScope"], values["FifoThroughputLimit"] = q.dedupScope, q.throughput
+	}
 	return values, nil
 }
 
@@ -300,12 +359,18 @@ func (s *Service) SetQueueAttributes(ctx context.Context, in *gen.SetQueueAttrib
 	if err != nil {
 		return nil, err
 	}
+	if a.fifo != q.fifo {
+		return nil, gen.NewInvalidAttributeValueError("A queue's type can't be changed after it's created.")
+	}
+	if err := checkFIFOAttributes(a, in.Attributes); err != nil {
+		return nil, err
+	}
 	if _, ok := in.Attributes["RedrivePolicy"]; ok {
-		if err := s.checkRedrive(ctx, q.account, q.region, q.name, a.redrive); err != nil {
+		if err := s.checkRedrive(ctx, q.account, q.region, q.name, a); err != nil {
 			return nil, err
 		}
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE queues SET (`+attributeColumns+`, modified) = (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) WHERE id = ?`,
+	_, err = s.db.ExecContext(ctx, `UPDATE queues SET (`+attributeColumns+`, modified) = (`+placeholders(len(a.values())+1)+`) WHERE id = ?`,
 		append(a.values(), s.clock.Now().Unix(), q.id)...)
 	if err != nil {
 		return nil, err

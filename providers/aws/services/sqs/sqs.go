@@ -44,7 +44,8 @@ const (
 )
 
 var (
-	validQueueName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	// validQueueName matches a standard queue's name, or a FIFO queue's, which ends in .fifo.
+	validQueueName = regexp.MustCompile(`^([A-Za-z0-9_-]{1,80}|[A-Za-z0-9_-]{1,75}\.fifo)$`)
 	validReceipt   = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 )
 
@@ -97,6 +98,29 @@ ALTER TABLE messages ADD COLUMN received_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN sender TEXT NOT NULL DEFAULT '';
 ALTER TABLE messages ADD COLUMN group_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE messages ADD COLUMN dlq_source TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE queues ADD COLUMN fifo INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE queues ADD COLUMN content_dedup INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE queues ADD COLUMN dedup_scope TEXT NOT NULL DEFAULT 'queue';
+ALTER TABLE queues ADD COLUMN throughput TEXT NOT NULL DEFAULT 'perQueue';
+ALTER TABLE messages ADD COLUMN dedup_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX messages_group ON messages (queue_id, group_id, visible_at);
+CREATE TABLE dedup (
+	queue_id INTEGER NOT NULL REFERENCES queues (id) ON DELETE CASCADE,
+	scope TEXT NOT NULL,
+	dedup_id TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	seq INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	PRIMARY KEY (queue_id, scope, dedup_id)
+);
+CREATE TABLE receive_attempts (
+	queue_id INTEGER NOT NULL REFERENCES queues (id) ON DELETE CASCADE,
+	attempt_id TEXT NOT NULL,
+	receipts TEXT NOT NULL,
+	expires_at INTEGER NOT NULL,
+	PRIMARY KEY (queue_id, attempt_id)
+);
 `}
 
 //go:embed conformance.json
@@ -166,11 +190,19 @@ func (s *Service) Start(ctx context.Context, k kernel.Kernel) error {
 	})
 }
 
-// expireMessages removes messages past their retention period. ReceiveMessage already skips
-// them, so this only reclaims the storage.
+// expireMessages removes messages past their retention period, and FIFO deduplication and
+// receive attempt records past their five minutes. Reads already skip them, so this only
+// reclaims the storage.
 func (s *Service) expireMessages(ctx context.Context, _ scheduler.Timer) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM messages WHERE expires_at <= ?`, s.nowMillis())
-	return err
+	now := s.nowMillis()
+	return store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		for _, table := range []string{"messages", "dedup", "receive_attempts"} {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE expires_at <= ?`, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Stop has nothing to release, because the kernel owns the database.
@@ -235,10 +267,8 @@ func (s *Service) lookupIn(ctx context.Context, q querier, queueURL string) (que
 // find reads a queue by name.
 func (s *Service) find(ctx context.Context, q querier, account, region, name string) (queue, error) {
 	found := queue{account: account, region: region, name: name}
-	a := &found.attributes
 	err := q.QueryRowContext(ctx, `SELECT id, created, modified, tags, `+attributeColumns+` FROM queues WHERE account = ? AND region = ? AND name = ?`,
-		account, region, name).Scan(&found.id, &found.created, &found.modified, &found.tags, &a.visibility, &a.delay, &a.retention, &a.wait, &a.maxSize, &a.policy,
-		&a.redrive, &a.redriveAllow, &a.kmsKey, &a.kmsReuse, &a.sqsSSE)
+		account, region, name).Scan(append([]any{&found.id, &found.created, &found.modified, &found.tags}, found.attributes.targets()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return found, gen.NewQueueDoesNotExistError("The specified queue does not exist")
 	}
@@ -249,6 +279,14 @@ func (s *Service) find(ctx context.Context, q querier, account, region, name str
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
+
+func invalidQueueName() *awserr.Error {
+	return awsjson.InvalidParameter("Queue names can have up to 80 letters, numbers, hyphens and underscores. A FIFO queue's name ends in .fifo, " +
+		"which counts towards the 80, and the queue needs the FifoQueue attribute set to true")
+}
+
+// placeholders returns n comma-separated SQL parameters.
+func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?, ", n), ", ") }
 
 func between(name string, value, low, high int32) *awserr.Error {
 	if value < low || value > high {
@@ -262,36 +300,38 @@ func inRange(name string, value, limit int32) *awserr.Error { return between(nam
 // CreateQueue creates a queue. Repeating a call with the same attributes succeeds, and its
 // tags are then ignored, as on AWS.
 func (s *Service) CreateQueue(ctx context.Context, in *gen.CreateQueueRequest) (*gen.CreateQueueResult, error) {
-	if strings.HasSuffix(in.QueueName, ".fifo") {
-		return nil, awsjson.Unsupported("FIFO queues")
-	}
 	if !validQueueName.MatchString(in.QueueName) {
-		return nil, awsjson.InvalidParameter("Queue names can have up to 80 letters, numbers, hyphens and underscores")
+		return nil, invalidQueueName()
 	}
 	want, err := parseAttributes(defaultAttributes(), in.Attributes)
 	if err != nil {
+		return nil, err
+	}
+	// A FIFO queue's name ends in .fifo, and only a FIFO queue's does.
+	if want.fifo != strings.HasSuffix(in.QueueName, ".fifo") {
+		return nil, invalidQueueName()
+	}
+	if err := checkFIFOAttributes(want, in.Attributes); err != nil {
 		return nil, err
 	}
 	if err := checkTags(in.Tags, len(in.Tags)); err != nil {
 		return nil, err
 	}
 	account, region := scope(ctx)
-	if err := s.checkRedrive(ctx, account, region, in.QueueName, want.redrive); err != nil {
+	if err := s.checkRedrive(ctx, account, region, in.QueueName, want); err != nil {
 		return nil, err
 	}
 	now := s.clock.Now().Unix()
-	var got queue
-	a := &got.attributes
+	var got attributes
 	err = s.db.QueryRowContext(ctx, `
-		INSERT INTO queues (account, region, name, created, modified, tags, `+attributeColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO queues (account, region, name, created, modified, tags, `+attributeColumns+`) VALUES (?, ?, ?, ?, ?, ?, `+placeholders(len(want.values()))+`)
 		ON CONFLICT (account, region, name) DO UPDATE SET name = excluded.name
 		RETURNING `+attributeColumns,
-		append([]any{account, region, in.QueueName, now, now, tagsJSON(in.Tags)}, want.values()...)...).
-		Scan(&a.visibility, &a.delay, &a.retention, &a.wait, &a.maxSize, &a.policy, &a.redrive, &a.redriveAllow, &a.kmsKey, &a.kmsReuse, &a.sqsSSE)
+		append([]any{account, region, in.QueueName, now, now, tagsJSON(in.Tags)}, want.values()...)...).Scan(got.targets()...)
 	if err != nil {
 		return nil, err
 	}
-	if got.attributes != want {
+	if got != want {
 		return nil, gen.NewQueueNameExistsError("A queue with this name already exists with different attributes")
 	}
 	return &gen.CreateQueueResult{QueueUrl: queueURL(ctx, in.QueueName)}, nil

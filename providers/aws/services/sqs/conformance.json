@@ -20,8 +20,8 @@
     },
     "CreateQueue": {
       "level": "partial",
-      "gaps": "Standard queues only: FIFO queues and their attributes are rejected. Every other attribute is kept, and tags are set on a new queue. Policies are kept but not enforced, and KMS keys aren't checked, because there's no KMS service yet.",
-      "sdkTests": ["TestSDKRoundTrip"],
+      "gaps": "Every attribute is kept, including the FIFO ones, and tags are set on a new queue. FifoThroughputLimit is kept but throughput isn't limited. Policies are kept but not enforced, and KMS keys aren't checked, because there's no KMS service yet.",
+      "sdkTests": ["TestSDKRoundTrip", "TestSDKFIFOQueues"],
       "errorTests": ["TestCreateQueueValidation"]
     },
     "DeleteMessage": {
@@ -80,8 +80,8 @@
     },
     "ReceiveMessage": {
       "level": "partial",
-      "gaps": "ReceiveRequestAttemptId is ignored, because it only applies to FIFO queues. A message moved to a dead-letter queue starts there with a receive count of zero.",
-      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "gaps": "A FIFO message group waits while one of its messages is in flight, and a repeated ReceiveRequestAttemptId returns the messages still in flight from that attempt. A message moved to a dead-letter queue starts there with a receive count of zero.",
+      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters", "TestSDKFIFOQueues"],
       "errorTests": ["TestReceiveValidation"]
     },
     "RemovePermission": {
@@ -92,19 +92,19 @@
     },
     "SendMessage": {
       "level": "partial",
-      "gaps": "Message attributes and the AWSTraceHeader system attribute are supported. MessageGroupId is kept on standard queues, but fair-queue scheduling isn't modelled. Deduplication IDs are refused, because FIFO queues aren't supported yet. SenderId is the caller's access key.",
-      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "gaps": "On a FIFO queue, messages are ordered within their group and deduplicated for five minutes, by ID or content, within the queue or the group. On a standard queue, MessageGroupId is kept, but fair-queue scheduling isn't modelled. SenderId is the caller's access key.",
+      "sdkTests": ["TestSDKRoundTrip", "TestSDKMessageAttributesBatchesAndDeadLetters", "TestSDKFIFOQueues"],
       "errorTests": ["TestSendValidation"]
     },
     "SendMessageBatch": {
       "level": "partial",
-      "gaps": "Entries are checked as SendMessage checks them. Valid ones are stored together, in one transaction.",
-      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters"],
+      "gaps": "Entries are checked as SendMessage checks them. Valid ones are stored together, in order, so a FIFO queue deduplicates within the batch.",
+      "sdkTests": ["TestSDKMessageAttributesBatchesAndDeadLetters", "TestSDKFIFOQueues"],
       "errorTests": ["TestBatchValidation"]
     },
     "SetQueueAttributes": {
       "level": "partial",
-      "gaps": "Changes apply at once, where AWS can take up to a minute. FIFO attributes are rejected. Policies are kept but not enforced.",
+      "gaps": "Changes apply at once, where AWS can take up to a minute. A queue's type can't change. Policies are kept but not enforced.",
       "sdkTests": ["TestSDKQueueAttributesTagsAndPermissions"],
       "errorTests": ["TestSetQueueAttributes"]
     },

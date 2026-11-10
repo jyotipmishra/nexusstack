@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/md5" //nolint:gosec // SQS's API specifies MD5 for body and attribute checksums.
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -31,15 +33,20 @@ const (
 	maxBatchEntries      = 10
 	// maxHidden is how long a received message can stay hidden, counted from its receive.
 	maxHidden = maxVisibility * 1000
+	// fifoWindow is how long a FIFO queue remembers deduplication and receive attempt IDs.
+	fifoWindow = 5 * 60 * 1000
 )
 
 var (
 	validAttributeName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,256}$`)
 	validNumber        = regexp.MustCompile(`^[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?$`)
 	validBatchID       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+	// validToken matches message group, deduplication and receive attempt IDs: up to 128
+	// letters, digits and punctuation.
+	validToken = regexp.MustCompile(`^[!-~]{1,128}$`)
 	// messageSystemAttributes are the attributes ReceiveMessage can return about a message.
 	messageSystemAttributes = []string{"SenderId", "SentTimestamp", "ApproximateReceiveCount", "ApproximateFirstReceiveTimestamp", "AWSTraceHeader",
-		"DeadLetterQueueSourceArn", "MessageGroupId"}
+		"DeadLetterQueueSourceArn", "MessageGroupId", "SequenceNumber", "MessageDeduplicationId"}
 )
 
 // dbtx is a database or a transaction.
@@ -181,8 +188,18 @@ type outgoing struct {
 	attrs, system         string // As JSON.
 	attrsMD5, systemMD5   string
 	sender, group, source string
-	sentAt                int64 // In milliseconds. Retention counts from here.
+	dedup                 string // A FIFO message's deduplication ID.
+	sentAt                int64  // In milliseconds. Retention counts from here.
 	delay                 int32
+	seq                   int64 // Set once it's stored.
+}
+
+// sequence is a FIFO message's sequence number, as SQS writes them.
+func sequence(seq int64) string { return fmt.Sprintf("%020d", seq) }
+
+func contentHash(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
 }
 
 // prepare validates a message being sent to a queue.
@@ -192,8 +209,12 @@ func prepare(ctx context.Context, q queue, body string, attrs map[string]gen.Mes
 	if body == "" {
 		return m, awsjson.MissingParameter("MessageBody")
 	}
-	if dedup != "" {
-		return m, awsjson.InvalidParameter("The request includes the parameter MessageDeduplicationId, which is only valid for FIFO queues.")
+	if err := checkOrdering(q, group, dedup, delay); err != nil {
+		return m, err
+	}
+	m.dedup = dedup
+	if q.fifo && dedup == "" {
+		m.dedup = contentHash(body)
 	}
 	if !validText(body) {
 		return m, gen.NewInvalidMessageContentsError("Invalid binary character in message body.")
@@ -208,7 +229,7 @@ func prepare(ctx context.Context, q queue, body string, attrs map[string]gen.Mes
 	if len(body)+size > int(q.maxSize) {
 		return m, awsjson.InvalidParameter("One or more parameters are invalid. Reason: Message must be shorter than " + strconv.Itoa(int(q.maxSize)) + " bytes.")
 	}
-	if delay != nil {
+	if delay != nil && !q.fifo {
 		if err := inRange("DelaySeconds", *delay, maxDelay); err != nil {
 			return m, err
 		}
@@ -219,13 +240,61 @@ func prepare(ctx context.Context, q queue, body string, attrs map[string]gen.Mes
 	return m, nil
 }
 
-// insert stores a message, which becomes visible after its delay.
-func insert(ctx context.Context, db dbtx, q queue, m outgoing, now int64) error {
-	_, err := db.ExecContext(ctx, `INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at, attributes, attributes_md5, system_attributes, system_md5,
-		sent_at, sender, group_id, dlq_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+// checkOrdering checks a message's group and deduplication IDs. A FIFO queue needs a group,
+// and a deduplication ID unless it deduplicates by content, and delays are set on the queue,
+// not the message. A standard queue keeps a group for fair queueing but can't deduplicate.
+func checkOrdering(q queue, group, dedup string, delay *int32) *awserr.Error {
+	switch {
+	case group != "" && !validToken.MatchString(group):
+		return awsjson.InvalidParameter("MessageGroupId can have up to 128 letters, digits and punctuation marks.")
+	case dedup != "" && !validToken.MatchString(dedup):
+		return awsjson.InvalidParameter("MessageDeduplicationId can have up to 128 letters, digits and punctuation marks.")
+	case !q.fifo && dedup != "":
+		return awsjson.InvalidParameter("The request includes the parameter MessageDeduplicationId, which is only valid for FIFO queues.")
+	case !q.fifo:
+		return nil
+	case group == "":
+		return awsjson.MissingParameter("MessageGroupId")
+	case delay != nil:
+		return awsjson.InvalidParameter("Value " + strconv.Itoa(int(*delay)) + " for parameter DelaySeconds is invalid. Reason: The request include parameter that is not valid for this queue type.")
+	case dedup == "" && !q.contentDedup:
+		return awsjson.InvalidParameter("The queue should either have ContentBasedDeduplication enabled or MessageDeduplicationId provided explicitly")
+	}
+	return nil
+}
+
+// insert stores a message, which becomes visible after its delay, and returns its sequence.
+func insert(ctx context.Context, db dbtx, q queue, m outgoing, now int64) (int64, error) {
+	var seq int64
+	err := db.QueryRowContext(ctx, `INSERT INTO messages (queue_id, id, body, md5, visible_at, expires_at, attributes, attributes_md5, system_attributes, system_md5,
+		sent_at, sender, group_id, dlq_source, dedup_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING seq`,
 		q.id, m.id, m.body, m.md5, now+int64(m.delay)*1000, m.sentAt+int64(q.retention)*1000, m.attrs, m.attrsMD5, m.system, m.systemMD5,
-		m.sentAt, m.sender, m.group, m.source)
-	return err
+		m.sentAt, m.sender, m.group, m.source, m.dedup).Scan(&seq)
+	return seq, err
+}
+
+// enqueue stores a message sent to a queue. A FIFO queue accepts but doesn't store one whose
+// deduplication ID it has seen in the last five minutes, within the queue or the message
+// group, and returns the original's ID and sequence instead.
+func enqueue(ctx context.Context, db dbtx, q queue, m outgoing, now int64) (outgoing, error) {
+	scope := ""
+	if q.dedupScope == scopeGroup {
+		scope = m.group
+	}
+	if q.fifo {
+		err := db.QueryRowContext(ctx, `SELECT message_id, seq FROM dedup WHERE queue_id = ? AND scope = ? AND dedup_id = ? AND expires_at > ?`,
+			q.id, scope, m.dedup, now).Scan(&m.id, &m.seq)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return m, err
+		}
+	}
+	var err error
+	if m.seq, err = insert(ctx, db, q, m, now); err != nil || !q.fifo {
+		return m, err
+	}
+	_, err = db.ExecContext(ctx, `INSERT OR REPLACE INTO dedup (queue_id, scope, dedup_id, message_id, seq, expires_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		q.id, scope, m.dedup, m.id, m.seq, now+fifoWindow)
+	return m, err
 }
 
 // deliver puts an event's data in the queue its subject names. An event for a queue that
@@ -239,12 +308,13 @@ func (s *Service) deliver(ctx context.Context, ev events.Event) error {
 	if isMissing(err) {
 		return nil
 	}
-	if err != nil {
+	// S3 refuses FIFO queues as destinations, so an event for one can only be stale.
+	if err != nil || q.fifo {
 		return err
 	}
 	now := s.nowMillis()
 	body := string(ev.Data)
-	if err := insert(ctx, s.db, q, outgoing{id: rand.Text(), body: body, md5: checksum(body), sentAt: now, delay: q.delay}, now); err != nil {
+	if _, err := insert(ctx, s.db, q, outgoing{id: rand.Text(), body: body, md5: checksum(body), sentAt: now, delay: q.delay}, now); err != nil {
 		return err
 	}
 	s.wake(q.id)
@@ -263,11 +333,20 @@ func (s *Service) SendMessage(ctx context.Context, in *gen.SendMessageRequest) (
 	if invalid != nil {
 		return nil, invalid
 	}
-	if err := insert(ctx, s.db, q, m, now); err != nil {
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		var err error
+		m, err = enqueue(ctx, tx, q, m, now)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	s.wake(q.id)
-	return &gen.SendMessageResult{MessageId: m.id, MD5OfMessageBody: m.md5, MD5OfMessageAttributes: m.attrsMD5, MD5OfMessageSystemAttributes: m.systemMD5}, nil
+	out := &gen.SendMessageResult{MessageId: m.id, MD5OfMessageBody: m.md5, MD5OfMessageAttributes: m.attrsMD5, MD5OfMessageSystemAttributes: m.systemMD5}
+	if q.fifo {
+		out.SequenceNumber = sequence(m.seq)
+	}
+	return out, nil
 }
 
 // checkBatch validates a batch's entry IDs, which must be distinct.
@@ -325,6 +404,7 @@ func (s *Service) SendMessageBatch(ctx context.Context, in *gen.SendMessageBatch
 	now := s.nowMillis()
 	out := &gen.SendMessageBatchResult{Successful: []gen.SendMessageBatchResultEntry{}, Failed: []gen.BatchResultErrorEntry{}}
 	var ready []outgoing
+	var readyIDs []string
 	for _, e := range in.Entries {
 		m, invalid := prepare(ctx, q, e.MessageBody, e.MessageAttributes, systemAttributes(e.MessageSystemAttributes), e.MessageGroupId,
 			e.MessageDeduplicationId, e.DelaySeconds, now)
@@ -333,13 +413,13 @@ func (s *Service) SendMessageBatch(ctx context.Context, in *gen.SendMessageBatch
 			out.Failed = append(out.Failed, f)
 			continue
 		}
-		ready = append(ready, m)
-		out.Successful = append(out.Successful, gen.SendMessageBatchResultEntry{Id: e.Id, MessageId: m.id, MD5OfMessageBody: m.md5,
-			MD5OfMessageAttributes: m.attrsMD5, MD5OfMessageSystemAttributes: m.systemMD5})
+		ready, readyIDs = append(ready, m), append(readyIDs, e.Id)
 	}
+	// Entries are stored in order, so a FIFO queue deduplicates within the batch too.
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		for _, m := range ready {
-			if err := insert(ctx, tx, q, m, now); err != nil {
+		for i := range ready {
+			var err error
+			if ready[i], err = enqueue(ctx, tx, q, ready[i], now); err != nil {
 				return err
 			}
 		}
@@ -347,6 +427,14 @@ func (s *Service) SendMessageBatch(ctx context.Context, in *gen.SendMessageBatch
 	})
 	if err != nil {
 		return nil, err
+	}
+	for i, m := range ready {
+		entry := gen.SendMessageBatchResultEntry{Id: readyIDs[i], MessageId: m.id, MD5OfMessageBody: m.md5, MD5OfMessageAttributes: m.attrsMD5,
+			MD5OfMessageSystemAttributes: m.systemMD5}
+		if q.fifo {
+			entry.SequenceNumber = sequence(m.seq)
+		}
+		out.Successful = append(out.Successful, entry)
 	}
 	s.wake(q.id)
 	return out, nil
@@ -360,27 +448,39 @@ type received struct {
 	receiveCount          int64
 	sentAt, firstReceived int64
 	sender, group, source string
+	dedup                 string
 }
 
-// selectReady returns ready messages after a sequence number, in order.
-func selectReady(ctx context.Context, tx *sql.Tx, queueID, after, now int64, limit int32) ([]received, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT seq, id, body, md5, attributes, system_attributes, receive_count, sent_at, first_received, sender, group_id, dlq_source FROM messages
-		WHERE queue_id = ? AND seq > ? AND visible_at <= ? AND expires_at > ? ORDER BY seq LIMIT ?`, queueID, after, now, now, limit)
+// receivedColumns are what readMessages scans, in order.
+const receivedColumns = `seq, id, body, md5, coalesce(receipt, ''), attributes, system_attributes, receive_count, sent_at, first_received, sender, group_id,
+	dlq_source, dedup_id`
+
+// readMessages runs a query for receivedColumns.
+func readMessages(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]received, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+receivedColumns+` FROM messages WHERE `+query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ready []received
+	var out []received
 	for rows.Next() {
 		var m received
-		if err := rows.Scan(&m.seq, &m.msg.MessageId, &m.msg.Body, &m.msg.MD5OfBody, &m.attrs, &m.system, &m.receiveCount, &m.sentAt, &m.firstReceived,
-			&m.sender, &m.group, &m.source); err != nil {
+		if err := rows.Scan(&m.seq, &m.msg.MessageId, &m.msg.Body, &m.msg.MD5OfBody, &m.msg.ReceiptHandle, &m.attrs, &m.system, &m.receiveCount, &m.sentAt,
+			&m.firstReceived, &m.sender, &m.group, &m.source, &m.dedup); err != nil {
 			return nil, err
 		}
-		ready = append(ready, m)
+		out = append(out, m)
 	}
-	return ready, rows.Err()
+	return out, rows.Err()
+}
+
+// selectReady returns ready messages after a sequence number, in order. In a FIFO queue, a
+// message group with a message in flight waits until it's deleted or visible again, so each
+// group's messages are processed in order.
+func selectReady(ctx context.Context, tx *sql.Tx, q queue, after, now int64, limit int32) ([]received, error) {
+	return readMessages(ctx, tx, `queue_id = ? AND seq > ? AND visible_at <= ? AND expires_at > ?
+		AND (NOT ? OR group_id NOT IN (SELECT group_id FROM messages WHERE queue_id = ? AND visible_at > ? AND receipt IS NOT NULL AND expires_at > ?))
+		ORDER BY seq LIMIT ?`, q.id, after, now, now, q.fifo, q.id, now, now, limit)
 }
 
 // wake tells long polls that a queue has a new message.
@@ -455,6 +555,9 @@ func (w wanted) message(m received, now int64) gen.Message {
 		"ApproximateFirstReceiveTimestamp": strconv.FormatInt(first, 10), "AWSTraceHeader": decodeAttributes(m.system)["AWSTraceHeader"].StringValue,
 		"DeadLetterQueueSourceArn": m.source, "MessageGroupId": m.group,
 	}
+	if m.dedup != "" {
+		values["SequenceNumber"], values["MessageDeduplicationId"] = sequence(m.seq), m.dedup
+	}
 	for _, name := range w.system {
 		if v := values[name]; v != "" {
 			if msg.Attributes == nil {
@@ -497,12 +600,20 @@ func (s *Service) ReceiveMessage(ctx context.Context, in *gen.ReceiveMessageRequ
 	if in.WaitTimeSeconds != nil {
 		wait = *in.WaitTimeSeconds
 	}
+	// Receive attempts only apply to FIFO queues. Standard queues ignore them, as on AWS.
+	attempt := ""
+	if q.fifo {
+		attempt = in.ReceiveRequestAttemptId
+	}
+	if attempt != "" && !validToken.MatchString(attempt) {
+		return nil, awsjson.InvalidParameter("ReceiveRequestAttemptId can have up to 128 letters, digits and punctuation marks.")
+	}
 	w := wantedAttributes(in)
 	deadline := s.clock.Now().Add(time.Duration(wait) * time.Second)
 	for {
 		// Taken before looking, so a message sent right after the look still wakes this call.
 		changed := s.changedSignal(q.id)
-		messages, err := s.receiveOnce(ctx, q, visibility, limit, w)
+		messages, err := s.receiveOnce(ctx, q, visibility, limit, w, attempt)
 		if err != nil {
 			return nil, err
 		}
@@ -549,54 +660,30 @@ func redriveOf(q queue) deadLetters {
 }
 
 // receiveOnce selects and hides ready messages in one transaction, so a message can't go to
-// two callers. Passes continue until the limit is met, because messages moved to the
-// dead-letter queue leave room. A message already received as often as the redrive policy allows moves to
-// the dead-letter queue instead, keeping its ID, attributes and sent time. If that queue is
-// gone, the message stays, as on AWS.
-func (s *Service) receiveOnce(ctx context.Context, q queue, visibility, limit int32, w wanted) ([]gen.Message, error) {
+// two callers. A FIFO receive that repeats an attempt ID from the last five minutes returns
+// the messages that attempt received, if they're still in flight, as SQS does for retries.
+func (s *Service) receiveOnce(ctx context.Context, q queue, visibility, limit int32, w wanted, attempt string) ([]gen.Message, error) {
 	var messages []gen.Message
-	now := s.nowMillis()
-	dl := redriveOf(q)
 	var dlq *queue
+	now := s.nowMillis()
 	err := store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		messages, dlq = nil, nil
-		checked := false
-		// Each pass starts after the last message seen, so a message received with a zero
-		// visibility timeout, and so ready again at once, isn't returned twice.
-		var last int64
-		for int32(len(messages)) < limit {
-			ready, err := selectReady(ctx, tx, q.id, last, now, limit-int32(len(messages)))
-			if err != nil || len(ready) == 0 {
+		var err error
+		if attempt != "" {
+			if messages, err = replay(ctx, tx, q.id, attempt, now, w); err != nil || len(messages) > 0 {
 				return err
 			}
-			for _, m := range ready {
-				last = m.seq
-				if dl.maxReceives > 0 && m.receiveCount >= dl.maxReceives && !checked {
-					checked = true
-					target, err := s.find(ctx, tx, q.account, q.region, dl.name)
-					if err != nil && !isMissing(err) {
-						return err
-					}
-					if err == nil {
-						dlq = &target
-					}
-				}
-				if dl.maxReceives > 0 && m.receiveCount >= dl.maxReceives && dlq != nil {
-					if err := moveMessage(ctx, tx, m, *dlq, q.arn(), now); err != nil {
-						return err
-					}
-					continue
-				}
-				m.msg.ReceiptHandle = rand.Text()
-				if _, err := tx.ExecContext(ctx, `UPDATE messages SET receipt = ?, visible_at = ?, receive_count = receive_count + 1, received_at = ?,
-					first_received = CASE first_received WHEN 0 THEN ? ELSE first_received END WHERE seq = ?`,
-					m.msg.ReceiptHandle, now+int64(visibility)*1000, now, now, m.seq); err != nil {
-					return err
-				}
-				messages = append(messages, w.message(m, now))
-			}
 		}
-		return nil
+		if messages, dlq, err = s.take(ctx, tx, q, visibility, limit, w, now); err != nil || attempt == "" || len(messages) == 0 {
+			return err
+		}
+		receipts := make([]string, len(messages))
+		for i, m := range messages {
+			receipts[i] = m.ReceiptHandle
+		}
+		text, _ := json.Marshal(receipts) // Only strings.
+		_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO receive_attempts (queue_id, attempt_id, receipts, expires_at) VALUES (?, ?, ?, ?)`,
+			q.id, attempt, string(text), now+fifoWindow)
+		return err
 	})
 	if err == nil && dlq != nil {
 		s.wake(dlq.id)
@@ -604,10 +691,79 @@ func (s *Service) receiveOnce(ctx context.Context, q queue, visibility, limit in
 	return messages, err
 }
 
+// replay returns the messages a receive attempt received that are still in flight.
+func replay(ctx context.Context, tx *sql.Tx, queueID int64, attempt string, now int64, w wanted) ([]gen.Message, error) {
+	var receipts string
+	err := tx.QueryRowContext(ctx, `SELECT receipts FROM receive_attempts WHERE queue_id = ? AND attempt_id = ? AND expires_at > ?`, queueID, attempt, now).
+		Scan(&receipts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	found, err := readMessages(ctx, tx, `queue_id = ? AND receipt IN (SELECT value FROM json_each(?)) AND visible_at > ? AND expires_at > ? ORDER BY seq`,
+		queueID, receipts, now, now)
+	var messages []gen.Message
+	for _, m := range found {
+		m.receiveCount-- // This receive was already counted.
+		messages = append(messages, w.message(m, now))
+	}
+	return messages, err
+}
+
+// take hides up to limit ready messages and returns them. Passes continue until the limit is
+// met, because messages moved to the dead-letter queue leave room. A message already
+// received as often as the redrive policy allows moves to the dead-letter queue instead,
+// keeping its ID, attributes and sent time. If that queue is gone, the message stays, as on
+// AWS. It returns the dead-letter queue if any message moved there.
+func (s *Service) take(ctx context.Context, tx *sql.Tx, q queue, visibility, limit int32, w wanted, now int64) ([]gen.Message, *queue, error) {
+	var messages []gen.Message
+	var dlq *queue
+	dl := redriveOf(q)
+	checked := false
+	// Each pass starts after the last message seen, so a message received with a zero
+	// visibility timeout, and so ready again at once, isn't returned twice.
+	var last int64
+	for int32(len(messages)) < limit {
+		ready, err := selectReady(ctx, tx, q, last, now, limit-int32(len(messages)))
+		if err != nil || len(ready) == 0 {
+			return messages, dlq, err
+		}
+		for _, m := range ready {
+			last = m.seq
+			if dl.maxReceives > 0 && m.receiveCount >= dl.maxReceives && !checked {
+				checked = true
+				target, err := s.find(ctx, tx, q.account, q.region, dl.name)
+				if err != nil && !isMissing(err) {
+					return nil, nil, err
+				}
+				if err == nil {
+					dlq = &target
+				}
+			}
+			if dl.maxReceives > 0 && m.receiveCount >= dl.maxReceives && dlq != nil {
+				if err := moveMessage(ctx, tx, m, *dlq, q.arn(), now); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+			m.msg.ReceiptHandle = rand.Text()
+			if _, err := tx.ExecContext(ctx, `UPDATE messages SET receipt = ?, visible_at = ?, receive_count = receive_count + 1, received_at = ?,
+				first_received = CASE first_received WHEN 0 THEN ? ELSE first_received END WHERE seq = ?`,
+				m.msg.ReceiptHandle, now+int64(visibility)*1000, now, now, m.seq); err != nil {
+				return nil, nil, err
+			}
+			messages = append(messages, w.message(m, now))
+		}
+	}
+	return messages, dlq, nil
+}
+
 // moveMessage moves a message to a dead-letter queue, where it's visible at once.
 func moveMessage(ctx context.Context, tx *sql.Tx, m received, dlq queue, source string, now int64) error {
-	err := insert(ctx, tx, dlq, outgoing{id: m.msg.MessageId, body: m.msg.Body, md5: m.msg.MD5OfBody, attrs: m.attrs, attrsMD5: attributesMD5(decodeAttributes(m.attrs)),
-		system: m.system, systemMD5: attributesMD5(decodeAttributes(m.system)), sender: m.sender, group: m.group, source: source, sentAt: m.sentAt}, now)
+	_, err := insert(ctx, tx, dlq, outgoing{id: m.msg.MessageId, body: m.msg.Body, md5: m.msg.MD5OfBody, attrs: m.attrs, attrsMD5: attributesMD5(decodeAttributes(m.attrs)),
+		system: m.system, systemMD5: attributesMD5(decodeAttributes(m.system)), sender: m.sender, group: m.group, source: source, dedup: m.dedup, sentAt: m.sentAt}, now)
 	if err != nil {
 		return err
 	}
