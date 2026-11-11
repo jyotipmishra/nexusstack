@@ -92,6 +92,7 @@ func decode(t *testing.T, s string) string {
 
 func TestRoleLifecycle(t *testing.T) {
 	e := newEnv(t)
+	e.policy(t, "Boundary")
 	created := must(e.s.CreateRole(e.ctx, &gen.CreateRoleRequest{
 		RoleName: "Deployer", Path: "/ci/", Description: "Deploys", MaxSessionDuration: ptr(int32(7200)), AssumeRolePolicyDocument: trustDoc,
 		PermissionsBoundary: "arn:aws:iam::111111111111:policy/Boundary", Tags: []gen.Tag{{Key: "team", Value: "platform"}},
@@ -99,7 +100,7 @@ func TestRoleLifecycle(t *testing.T) {
 	if created.Arn != "arn:aws:iam::111111111111:role/ci/Deployer" || !strings.HasPrefix(created.RoleId, "AROA") || len(created.RoleId) != 21 {
 		t.Fatalf("%+v", created)
 	}
-	if *created.MaxSessionDuration != 7200 || !created.CreateDate.Equal(start) || created.PermissionsBoundary.PermissionsBoundaryType != "Policy" {
+	if *created.MaxSessionDuration != 7200 || !created.CreateDate.Equal(start) || created.PermissionsBoundary.PermissionsBoundaryType != "PermissionsBoundaryPolicy" {
 		t.Fatalf("%+v", created)
 	}
 	got := must(e.s.GetRole(e.ctx, &gen.GetRoleRequest{RoleName: "deployer"})).Role
@@ -262,6 +263,7 @@ func TestInlineRolePolicies(t *testing.T) {
 
 func TestUsersAndAccessKeys(t *testing.T) {
 	e := newEnv(t)
+	e.policy(t, "B")
 	u := must(e.s.CreateUser(e.ctx, &gen.CreateUserRequest{UserName: "alice", Path: "/dev/", PermissionsBoundary: "arn:aws:iam::111111111111:policy/B"})).User
 	if u.Arn != "arn:aws:iam::111111111111:user/dev/alice" || !strings.HasPrefix(u.UserId, "AIDA") || u.PermissionsBoundary == nil {
 		t.Fatalf("%+v", u)
@@ -569,11 +571,15 @@ func TestMigrationsAreAppendOnly(t *testing.T) {
 // the tests just outside the limits didn't catch a boundary being off by one.
 func TestLimitsAreInclusive(t *testing.T) {
 	e := newEnv(t)
+	fifty := make([]gen.Tag, 50)
+	for i := range fifty {
+		fifty[i] = gen.Tag{Key: "k" + strconv.Itoa(i)}
+	}
 	for name, in := range map[string]*gen.CreateRoleRequest{
 		"shortest session": {RoleName: "a1", MaxSessionDuration: ptr(int32(3600)), AssumeRolePolicyDocument: trustDoc},
 		"longest session":  {RoleName: "a2", MaxSessionDuration: ptr(int32(43200)), AssumeRolePolicyDocument: trustDoc},
 		"description":      {RoleName: "a3", Description: strings.Repeat("d", 1000), AssumeRolePolicyDocument: trustDoc},
-		"tags":             {RoleName: "a4", Tags: make([]gen.Tag, 50), AssumeRolePolicyDocument: trustDoc},
+		"tags":             {RoleName: "a4", Tags: fifty, AssumeRolePolicyDocument: trustDoc},
 	} {
 		if _, err := e.s.CreateRole(e.ctx, in); err != nil {
 			t.Errorf("%s: %v", name, err)

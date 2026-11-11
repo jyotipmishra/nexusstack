@@ -159,3 +159,173 @@ func TestUnimplementedOperationFailsClearly(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSDKIAMUpdatesTagsBoundariesAndVersions(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := iamClient(nx.Endpoint), context.Background()
+	const doc = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}`
+	const trust = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}`
+	pol, err := c.CreatePolicy(ctx, &iam.CreatePolicyInput{PolicyName: aws.String("reader"), PolicyDocument: aws.String(doc)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arn := pol.Policy.Arn
+	if _, err := c.CreateRole(ctx, &iam.CreateRoleInput{RoleName: aws.String("worker"), AssumeRolePolicyDocument: aws.String(trust)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String("ana")}); err != nil {
+		t.Fatal(err)
+	}
+	steps := []func() error{
+		// Updates.
+		func() error {
+			_, err := c.UpdateRole(ctx, &iam.UpdateRoleInput{RoleName: aws.String("worker"), MaxSessionDuration: aws.Int32(7200)})
+			return err
+		},
+		func() error {
+			out, err := c.UpdateRoleDescription(ctx, &iam.UpdateRoleDescriptionInput{RoleName: aws.String("worker"), Description: aws.String("batch jobs")})
+			if err == nil && (aws.ToString(out.Role.Description) != "batch jobs" || aws.ToInt32(out.Role.MaxSessionDuration) != 7200) {
+				t.Errorf("%+v", out.Role)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UpdateUser(ctx, &iam.UpdateUserInput{UserName: aws.String("ana"), NewUserName: aws.String("ana.l"), NewPath: aws.String("/staff/")})
+			return err
+		},
+		// Inline user policies.
+		func() error {
+			_, err := c.PutUserPolicy(ctx, &iam.PutUserPolicyInput{UserName: aws.String("ana.l"), PolicyName: aws.String("inline"), PolicyDocument: aws.String(doc)})
+			return err
+		},
+		func() error {
+			out, err := c.GetUserPolicy(ctx, &iam.GetUserPolicyInput{UserName: aws.String("ana.l"), PolicyName: aws.String("inline")})
+			if err == nil {
+				if got, _ := url.QueryUnescape(aws.ToString(out.PolicyDocument)); got != doc {
+					t.Errorf("%q", got)
+				}
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListUserPolicies(ctx, &iam.ListUserPoliciesInput{UserName: aws.String("ana.l")})
+			if err == nil && len(out.PolicyNames) != 1 {
+				t.Errorf("%+v", out.PolicyNames)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.DeleteUserPolicy(ctx, &iam.DeleteUserPolicyInput{UserName: aws.String("ana.l"), PolicyName: aws.String("inline")})
+			return err
+		},
+		// Access keys.
+		func() error {
+			key, err := c.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String("ana.l")})
+			if err != nil {
+				return err
+			}
+			if _, err := c.UpdateAccessKey(ctx, &iam.UpdateAccessKeyInput{UserName: aws.String("ana.l"), AccessKeyId: key.AccessKey.AccessKeyId,
+				Status: iamtypes.StatusTypeInactive}); err != nil {
+				return err
+			}
+			used, err := c.GetAccessKeyLastUsed(ctx, &iam.GetAccessKeyLastUsedInput{AccessKeyId: key.AccessKey.AccessKeyId})
+			if err == nil && (aws.ToString(used.UserName) != "ana.l" || aws.ToString(used.AccessKeyLastUsed.ServiceName) != "N/A") {
+				t.Errorf("%+v", used)
+			}
+			return err
+		},
+		// Tags.
+		func() error {
+			tags := []iamtypes.Tag{{Key: aws.String("team"), Value: aws.String("data")}}
+			if _, err := c.TagRole(ctx, &iam.TagRoleInput{RoleName: aws.String("worker"), Tags: tags}); err != nil {
+				return err
+			}
+			if _, err := c.TagUser(ctx, &iam.TagUserInput{UserName: aws.String("ana.l"), Tags: tags}); err != nil {
+				return err
+			}
+			_, err := c.TagPolicy(ctx, &iam.TagPolicyInput{PolicyArn: arn, Tags: tags})
+			return err
+		},
+		func() error {
+			roles, err := c.ListRoleTags(ctx, &iam.ListRoleTagsInput{RoleName: aws.String("worker")})
+			if err != nil {
+				return err
+			}
+			users, err := c.ListUserTags(ctx, &iam.ListUserTagsInput{UserName: aws.String("ana.l")})
+			if err != nil {
+				return err
+			}
+			policies, err := c.ListPolicyTags(ctx, &iam.ListPolicyTagsInput{PolicyArn: arn})
+			if err == nil && (len(roles.Tags) != 1 || len(users.Tags) != 1 || len(policies.Tags) != 1) {
+				t.Errorf("%+v %+v %+v", roles.Tags, users.Tags, policies.Tags)
+			}
+			return err
+		},
+		func() error {
+			keys := []string{"team"}
+			if _, err := c.UntagRole(ctx, &iam.UntagRoleInput{RoleName: aws.String("worker"), TagKeys: keys}); err != nil {
+				return err
+			}
+			if _, err := c.UntagUser(ctx, &iam.UntagUserInput{UserName: aws.String("ana.l"), TagKeys: keys}); err != nil {
+				return err
+			}
+			_, err := c.UntagPolicy(ctx, &iam.UntagPolicyInput{PolicyArn: arn, TagKeys: keys})
+			return err
+		},
+		// Permissions boundaries, and the entities a policy reaches.
+		func() error {
+			if _, err := c.PutRolePermissionsBoundary(ctx, &iam.PutRolePermissionsBoundaryInput{RoleName: aws.String("worker"), PermissionsBoundary: arn}); err != nil {
+				return err
+			}
+			_, err := c.PutUserPermissionsBoundary(ctx, &iam.PutUserPermissionsBoundaryInput{UserName: aws.String("ana.l"), PermissionsBoundary: arn})
+			return err
+		},
+		func() error {
+			out, err := c.ListEntitiesForPolicy(ctx, &iam.ListEntitiesForPolicyInput{PolicyArn: arn, PolicyUsageFilter: iamtypes.PolicyUsageTypePermissionsBoundary})
+			if err == nil && (len(out.PolicyRoles) != 1 || len(out.PolicyUsers) != 1) {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			if _, err := c.DeleteRolePermissionsBoundary(ctx, &iam.DeleteRolePermissionsBoundaryInput{RoleName: aws.String("worker")}); err != nil {
+				return err
+			}
+			_, err := c.DeleteUserPermissionsBoundary(ctx, &iam.DeleteUserPermissionsBoundaryInput{UserName: aws.String("ana.l")})
+			return err
+		},
+		// Policy versions.
+		func() error {
+			v, err := c.CreatePolicyVersion(ctx, &iam.CreatePolicyVersionInput{PolicyArn: arn, PolicyDocument: aws.String(doc), SetAsDefault: true})
+			if err == nil && aws.ToString(v.PolicyVersion.VersionId) != "v2" {
+				t.Errorf("%+v", v.PolicyVersion)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.SetDefaultPolicyVersion(ctx, &iam.SetDefaultPolicyVersionInput{PolicyArn: arn, VersionId: aws.String("v1")})
+			return err
+		},
+		func() error {
+			out, err := c.ListPolicyVersions(ctx, &iam.ListPolicyVersionsInput{PolicyArn: arn})
+			if err == nil && (len(out.Versions) != 2 || aws.ToString(out.Versions[0].VersionId) != "v2" || out.Versions[0].IsDefaultVersion) {
+				t.Errorf("%+v", out.Versions)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.DeletePolicyVersion(ctx, &iam.DeletePolicyVersionInput{PolicyArn: arn, VersionId: aws.String("v2")})
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	_, err = c.DeletePolicyVersion(ctx, &iam.DeletePolicyVersionInput{PolicyArn: arn, VersionId: aws.String("v1")})
+	var conflict *iamtypes.DeleteConflictException
+	if !errors.As(err, &conflict) {
+		t.Fatalf("err = %v, want DeleteConflict", err)
+	}
+}

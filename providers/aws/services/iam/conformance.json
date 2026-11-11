@@ -2,7 +2,7 @@
   "operations": {
     "CreateRole": {
       "level": "partial",
-      "gaps": "Permissions boundaries and tags are stored but not enforced. Instance profiles aren't supported.",
+      "gaps": "The permissions boundary must exist. Boundaries and tags are kept but not enforced. Instance profiles aren't supported.",
       "sdkTests": [
         "TestSDKIAMRolesAndPolicies"
       ],
@@ -72,7 +72,7 @@
     },
     "GetPolicyVersion": {
       "level": "partial",
-      "gaps": "Only version v1 exists.",
+      "gaps": "Not yet compared with real AWS.",
       "sdkTests": [
         "TestSDKIAMRolesAndPolicies"
       ],
@@ -92,7 +92,7 @@
     },
     "DeletePolicy": {
       "level": "partial",
-      "gaps": "Not yet compared with real AWS.",
+      "gaps": "As on AWS, a policy that's attached, used as a permissions boundary, or has versions besides its default can't be deleted.",
       "sdkTests": [
         "TestSDKIAMRolesAndPolicies"
       ],
@@ -172,7 +172,7 @@
     },
     "CreateUser": {
       "level": "partial",
-      "gaps": "Permissions boundaries and tags are stored but not enforced.",
+      "gaps": "The permissions boundary must exist. Boundaries and tags are kept but not enforced.",
       "sdkTests": [
         "TestSDKIAMUsersAndKeys"
       ],
@@ -268,6 +268,276 @@
       ],
       "errorTests": [
         "TestUserAndKeyErrors"
+      ]
+    },
+    "CreatePolicyVersion": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPolicyVersionErrors"
+      ]
+    },
+    "DeletePolicyVersion": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPolicyVersionErrors"
+      ]
+    },
+    "DeleteRolePermissionsBoundary": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPermissionsBoundaries"
+      ]
+    },
+    "DeleteUserPermissionsBoundary": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPermissionsBoundaries"
+      ]
+    },
+    "DeleteUserPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestInlineUserPolicies"
+      ]
+    },
+    "GetAccessKeyLastUsed": {
+      "level": "partial",
+      "gaps": "Use isn't recorded yet, so every key reads as never used: N/A for the service and region.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestAccessKeyStatusAndLastUse"
+      ]
+    },
+    "GetUserPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestInlineUserPolicies"
+      ]
+    },
+    "ListEntitiesForPolicy": {
+      "level": "partial",
+      "gaps": "Groups come with group support.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestListEntitiesForPolicy"
+      ]
+    },
+    "ListPolicyTags": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "ListPolicyVersions": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPolicyVersionErrors"
+      ]
+    },
+    "ListRoleTags": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "ListUserPolicies": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestInlineUserPolicies"
+      ]
+    },
+    "ListUserTags": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "PutRolePermissionsBoundary": {
+      "level": "partial",
+      "gaps": "Boundaries are kept but not enforced, because policies aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPermissionsBoundaries"
+      ]
+    },
+    "PutUserPermissionsBoundary": {
+      "level": "partial",
+      "gaps": "Boundaries are kept but not enforced, because policies aren't evaluated yet.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPermissionsBoundaries"
+      ]
+    },
+    "PutUserPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestInlineUserPolicies"
+      ]
+    },
+    "SetDefaultPolicyVersion": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestPolicyVersionErrors"
+      ]
+    },
+    "TagPolicy": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "TagRole": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "TagUser": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "UntagPolicy": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "UntagRole": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "UntagUser": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestTags"
+      ]
+    },
+    "UpdateAccessKey": {
+      "level": "partial",
+      "gaps": "The status is kept, but access keys don't authenticate requests yet.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestAccessKeyStatusAndLastUse"
+      ]
+    },
+    "UpdateRole": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestUpdateRole"
+      ]
+    },
+    "UpdateRoleDescription": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestUpdateRole"
+      ]
+    },
+    "UpdateUser": {
+      "level": "partial",
+      "gaps": "The user's policies and access keys follow it to its new name.",
+      "sdkTests": [
+        "TestSDKIAMUpdatesTagsBoundariesAndVersions"
+      ],
+      "errorTests": [
+        "TestUpdateUser"
       ]
     }
   }

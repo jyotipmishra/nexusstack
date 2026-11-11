@@ -63,6 +63,10 @@ CREATE TABLE attachments (account TEXT NOT NULL, kind TEXT NOT NULL, principal T
 CREATE TABLE inline_policies (account TEXT NOT NULL, kind TEXT NOT NULL, principal TEXT NOT NULL COLLATE NOCASE, name TEXT NOT NULL COLLATE NOCASE, document TEXT NOT NULL, PRIMARY KEY (account, kind, principal, name));
 CREATE TABLE access_keys (access_key TEXT PRIMARY KEY, secret TEXT NOT NULL, account TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE, data TEXT NOT NULL);
 CREATE INDEX access_keys_user ON access_keys (account, user_name);
+`, `
+CREATE TABLE policy_versions (arn TEXT NOT NULL, version INTEGER NOT NULL, document TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (arn, version));
+INSERT INTO policy_versions SELECT arn, 1, document, CAST(strftime('%s', json_extract(data, '$.CreateDate')) AS INTEGER) FROM policies;
+ALTER TABLE policies ADD COLUMN last_version INTEGER NOT NULL DEFAULT 1;
 `}
 
 //go:embed conformance.json
@@ -167,7 +171,7 @@ func checkCommon(path, description string, tags []gen.Tag) (string, error) {
 	if len(tags) > maxTags {
 		return "", invalidInput("At most 50 tags are allowed")
 	}
-	return path, nil
+	return path, checkTags(tags)
 }
 
 func parsePolicy(doc string, kind policy.Kind, limit int) error {
@@ -284,8 +288,8 @@ func (s *Service) CreateRole(ctx context.Context, in *gen.CreateRoleRequest) (*g
 		AssumeRolePolicyDocument: in.AssumeRolePolicyDocument, Description: in.Description,
 		MaxSessionDuration: &maxSessionDuration, CreateDate: s.now(), Tags: in.Tags,
 	}
-	if in.PermissionsBoundary != "" {
-		r.PermissionsBoundary = &gen.AttachedPermissionsBoundary{PermissionsBoundaryArn: in.PermissionsBoundary, PermissionsBoundaryType: "Policy"}
+	if r.PermissionsBoundary, err = s.boundary(ctx, in.PermissionsBoundary); err != nil {
+		return nil, err
 	}
 	data, _ := json.Marshal(r) // A generated type always marshals.
 	_, err = s.db.ExecContext(ctx, `INSERT INTO roles (account, name, data) VALUES (?, ?, ?)`, acct, in.RoleName, string(data))
@@ -394,9 +398,12 @@ func (s *Service) policyByARN(ctx context.Context, arn string) (storedPolicy, er
 		return p, err
 	}
 	_ = json.Unmarshal([]byte(raw), &p.policy) // Written by this service from the same type.
-	var count int32
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM attachments WHERE policy_arn = ?`, arn).Scan(&count)
-	p.policy.AttachmentCount = &count
+	var attached, boundaries int32
+	err = s.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM attachments WHERE policy_arn = ?1),
+		(SELECT COUNT(*) FROM roles WHERE account = ?2 AND json_extract(data, '$.PermissionsBoundary.PermissionsBoundaryArn') = ?1) +
+		(SELECT COUNT(*) FROM users WHERE account = ?2 AND json_extract(data, '$.PermissionsBoundary.PermissionsBoundaryArn') = ?1)`, arn, account(ctx)).
+		Scan(&attached, &boundaries)
+	p.policy.AttachmentCount, p.policy.PermissionsBoundaryUsageCount = &attached, &boundaries
 	return p, err
 }
 
@@ -419,7 +426,14 @@ func (s *Service) CreatePolicy(ctx context.Context, in *gen.CreatePolicyRequest)
 		AttachmentCount: &zero, PermissionsBoundaryUsageCount: &zero, CreateDate: s.now(), UpdateDate: s.now(), Tags: in.Tags,
 	}
 	data, _ := json.Marshal(p) // A generated type always marshals.
-	_, err = s.db.ExecContext(ctx, `INSERT INTO policies (account, name, arn, data, document) VALUES (?, ?, ?, ?, ?)`, acct, in.PolicyName, p.Arn, string(data), in.PolicyDocument)
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO policies (account, name, arn, data, document) VALUES (?, ?, ?, ?, ?)`,
+			acct, in.PolicyName, p.Arn, string(data), in.PolicyDocument); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO policy_versions (arn, version, document, created) VALUES (?, 1, ?, ?)`, p.Arn, in.PolicyDocument, p.CreateDate.Unix())
+		return err
+	})
 	if isUniqueViolation(err) {
 		return nil, gen.NewEntityAlreadyExistsExceptionError("A policy called " + in.PolicyName + " already exists. Duplicate names are not allowed.")
 	}
@@ -436,21 +450,6 @@ func (s *Service) GetPolicy(ctx context.Context, in *gen.GetPolicyRequest) (*gen
 		return nil, err
 	}
 	return &gen.GetPolicyResponse{Policy: &p.policy}, nil
-}
-
-// GetPolicyVersion returns a policy's document. Each policy has only its first version so far.
-func (s *Service) GetPolicyVersion(ctx context.Context, in *gen.GetPolicyVersionRequest) (*gen.GetPolicyVersionResponse, error) {
-	p, err := s.policyByARN(ctx, in.PolicyArn)
-	if err != nil {
-		return nil, err
-	}
-	if in.VersionId != defaultVersionID {
-		return nil, gen.NewNoSuchEntityExceptionError("Policy " + in.PolicyArn + " version " + in.VersionId + " does not exist or is not attachable.")
-	}
-	isDefault := true
-	return &gen.GetPolicyVersionResponse{PolicyVersion: &gen.PolicyVersion{
-		VersionId: defaultVersionID, IsDefaultVersion: &isDefault, CreateDate: p.policy.CreateDate, Document: encodeDocument(p.document),
-	}}, nil
 }
 
 // ListPolicies lists the account's customer managed policies.
@@ -476,10 +475,28 @@ func (s *Service) DeletePolicy(ctx context.Context, in *gen.DeletePolicyRequest)
 	if err != nil {
 		return nil, err
 	}
-	if *p.policy.AttachmentCount > 0 {
+	switch {
+	case *p.policy.AttachmentCount > 0:
 		return nil, gen.NewDeleteConflictExceptionError("Cannot delete a policy attached to entities.")
+	case *p.policy.PermissionsBoundaryUsageCount > 0:
+		return nil, gen.NewDeleteConflictExceptionError("Cannot delete a policy used as a permissions boundary.")
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM policies WHERE arn = ?`, in.PolicyArn); err != nil {
+	// As on AWS, a policy's other versions must be deleted first. The default goes with it.
+	var versions int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM policy_versions WHERE arn = ?`, in.PolicyArn).Scan(&versions); err != nil {
+		return nil, err
+	}
+	if versions > 1 {
+		return nil, gen.NewDeleteConflictExceptionError("This policy has more than one version. Before you delete a policy, you must delete the policy's versions. The default version is deleted with the policy.")
+	}
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM policy_versions WHERE arn = ?`, in.PolicyArn); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM policies WHERE arn = ?`, in.PolicyArn)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &gen.Unit{}, nil
@@ -567,83 +584,6 @@ func (s *Service) ListAttachedRolePolicies(ctx context.Context, in *gen.ListAtta
 	return &gen.ListAttachedRolePoliciesResponse{AttachedPolicies: items, Marker: marker, IsTruncated: truncated}, nil
 }
 
-// ---- Inline role policies
-
-// PutRolePolicy creates or replaces an inline policy on a role.
-func (s *Service) PutRolePolicy(ctx context.Context, in *gen.PutRolePolicyRequest) (*gen.Unit, error) {
-	if err := checkName("policy", in.PolicyName, policyName); err != nil {
-		return nil, err
-	}
-	if err := parsePolicy(in.PolicyDocument, policy.Identity, policy.MaxInline); err != nil {
-		return nil, err
-	}
-	if _, err := s.role(ctx, in.RoleName); err != nil {
-		return nil, err
-	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO inline_policies (account, kind, principal, name, document) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT DO UPDATE SET document = excluded.document`,
-		account(ctx), kindRole, in.RoleName, in.PolicyName, in.PolicyDocument)
-	if err != nil {
-		return nil, err
-	}
-	return &gen.Unit{}, nil
-}
-
-// GetRolePolicy returns an inline policy on a role.
-func (s *Service) GetRolePolicy(ctx context.Context, in *gen.GetRolePolicyRequest) (*gen.GetRolePolicyResponse, error) {
-	if _, err := s.role(ctx, in.RoleName); err != nil {
-		return nil, err
-	}
-	var doc string
-	err := s.db.QueryRowContext(ctx, `SELECT document FROM inline_policies WHERE account = ? AND kind = ? AND principal = ? AND name = ?`,
-		account(ctx), kindRole, in.RoleName, in.PolicyName).Scan(&doc)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, gen.NewNoSuchEntityExceptionError("The role policy with name " + in.PolicyName + " cannot be found.")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &gen.GetRolePolicyResponse{RoleName: in.RoleName, PolicyName: in.PolicyName, PolicyDocument: encodeDocument(doc)}, nil
-}
-
-// ListRolePolicies lists the names of a role's inline policies.
-func (s *Service) ListRolePolicies(ctx context.Context, in *gen.ListRolePoliciesRequest) (*gen.ListRolePoliciesResponse, error) {
-	if _, err := s.role(ctx, in.RoleName); err != nil {
-		return nil, err
-	}
-	var raw string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(json_group_array(name), '[]') FROM (SELECT name FROM inline_policies WHERE account = ? AND kind = ? AND principal = ? ORDER BY name)`,
-		account(ctx), kindRole, in.RoleName).Scan(&raw)
-	if err != nil {
-		return nil, err
-	}
-	var names []string
-	_ = json.Unmarshal([]byte(raw), &names) // Produced by SQLite from text values.
-	items, marker, truncated, err := page(names, in.Marker, in.MaxItems)
-	if err != nil {
-		return nil, err
-	}
-	return &gen.ListRolePoliciesResponse{PolicyNames: items, Marker: marker, IsTruncated: truncated}, nil
-}
-
-// DeleteRolePolicy deletes an inline policy from a role.
-func (s *Service) DeleteRolePolicy(ctx context.Context, in *gen.DeleteRolePolicyRequest) (*gen.Unit, error) {
-	if _, err := s.role(ctx, in.RoleName); err != nil {
-		return nil, err
-	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM inline_policies WHERE account = ? AND kind = ? AND principal = ? AND name = ?`,
-		account(ctx), kindRole, in.RoleName, in.PolicyName)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 { // SQLite always reports the count.
-		return nil, gen.NewNoSuchEntityExceptionError("The role policy with name " + in.PolicyName + " cannot be found.")
-	}
-	return &gen.Unit{}, nil
-}
-
 // ---- Users
 
 func (s *Service) user(ctx context.Context, name string) (gen.User, error) {
@@ -666,8 +606,8 @@ func (s *Service) CreateUser(ctx context.Context, in *gen.CreateUserRequest) (*g
 	}
 	acct := account(ctx)
 	u := gen.User{UserName: in.UserName, UserId: newID(userPrefix), Path: path, Arn: "arn:aws:iam::" + acct + ":user" + path + in.UserName, CreateDate: s.now(), Tags: in.Tags}
-	if in.PermissionsBoundary != "" {
-		u.PermissionsBoundary = &gen.AttachedPermissionsBoundary{PermissionsBoundaryArn: in.PermissionsBoundary, PermissionsBoundaryType: "Policy"}
+	if u.PermissionsBoundary, err = s.boundary(ctx, in.PermissionsBoundary); err != nil {
+		return nil, err
 	}
 	data, _ := json.Marshal(u) // A generated type always marshals.
 	_, err = s.db.ExecContext(ctx, `INSERT INTO users (account, name, data) VALUES (?, ?, ?)`, acct, in.UserName, string(data))

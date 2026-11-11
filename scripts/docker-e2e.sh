@@ -75,6 +75,29 @@ check "put-role-policy" aws iam put-role-policy --role-name app --policy-name re
 	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'
 check "get-role" aws iam get-role --role-name app
 expect "role arn" '.Role.Arn == "arn:aws:iam::000000000000:role/app"'
+check "update-role" aws iam update-role --role-name app --description "runs the app" --max-session-duration 7200
+check "tag-role" aws iam tag-role --role-name app --tags Key=team,Value=platform
+check "list-role-tags" aws iam list-role-tags --role-name app
+expect "role tags" '.Tags[0].Key == "team"'
+check "create-policy" aws iam create-policy --policy-name app-boundary --policy-document \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"}]}'
+boundary=$(printf '%s' "$out" | jq -r .Policy.Arn)
+check "create-policy-version" aws iam create-policy-version --policy-arn "$boundary" --set-as-default --policy-document \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'
+check "list-policy-versions" aws iam list-policy-versions --policy-arn "$boundary"
+expect "two versions" '(.Versions | length) == 2 and .Versions[0].VersionId == "v2" and .Versions[0].IsDefaultVersion'
+check "put-role-permissions-boundary" aws iam put-role-permissions-boundary --role-name app --permissions-boundary "$boundary"
+check "list-entities-for-policy" aws iam list-entities-for-policy --policy-arn "$boundary"
+expect "bounded role" '.PolicyRoles[0].RoleName == "app"'
+refuse "boundary in use can't be deleted" DeleteConflict aws iam delete-policy --policy-arn "$boundary"
+check "create-user" aws iam create-user --user-name ana
+check "put-user-policy" aws iam put-user-policy --user-name ana --policy-name read --policy-document \
+	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'
+check "update-user" aws iam update-user --user-name ana --new-user-name ana.lopez
+check "list-user-policies" aws iam list-user-policies --user-name ana.lopez
+expect "policy followed the rename" '.PolicyNames == ["read"]'
+check "delete-user-policy" aws iam delete-user-policy --user-name ana.lopez --policy-name read
+check "delete-user" aws iam delete-user --user-name ana.lopez
 check "assume-role" aws sts assume-role --role-arn arn:aws:iam::000000000000:role/app --role-session-name e2e
 expect "session credentials" '.Credentials.AccessKeyId | startswith("ASIA")'
 
