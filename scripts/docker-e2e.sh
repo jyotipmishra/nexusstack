@@ -97,6 +97,15 @@ check "update-user" aws iam update-user --user-name ana --new-user-name ana.lope
 check "list-user-policies" aws iam list-user-policies --user-name ana.lopez
 expect "policy followed the rename" '.PolicyNames == ["read"]'
 check "delete-user-policy" aws iam delete-user-policy --user-name ana.lopez --policy-name read
+check "create-group" aws iam create-group --group-name analysts
+check "add-user-to-group" aws iam add-user-to-group --group-name analysts --user-name ana.lopez
+check "attach-group-policy" aws iam attach-group-policy --group-name analysts --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess
+check "get-group" aws iam get-group --group-name analysts
+expect "group member" '.Users[0].UserName == "ana.lopez"'
+refuse "user in a group can't be deleted" DeleteConflict aws iam delete-user --user-name ana.lopez
+check "remove-user-from-group" aws iam remove-user-from-group --group-name analysts --user-name ana.lopez
+check "detach-group-policy" aws iam detach-group-policy --group-name analysts --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess
+check "delete-group" aws iam delete-group --group-name analysts
 check "delete-user" aws iam delete-user --user-name ana.lopez
 check "assume-role" aws sts assume-role --role-arn arn:aws:iam::000000000000:role/app --role-session-name e2e
 expect "session credentials" '.Credentials.AccessKeyId | startswith("ASIA")'

@@ -38,6 +38,7 @@ const (
 	awsManagedPrefix  = "arn:aws:iam::aws:policy/"
 	kindRole          = "role"
 	kindUser          = "user"
+	kindGroup         = "group"
 	maxDescription    = 1000
 	maxTags           = 50
 	defaultPath       = "/"
@@ -45,6 +46,7 @@ const (
 	accessKeyPrefix   = "AKIA"
 	rolePrefix        = "AROA"
 	userPrefix        = "AIDA"
+	groupPrefix       = "AGPA"
 	policyPrefix      = "ANPA"
 	accessKeyIDLength = 16
 )
@@ -67,6 +69,11 @@ CREATE INDEX access_keys_user ON access_keys (account, user_name);
 CREATE TABLE policy_versions (arn TEXT NOT NULL, version INTEGER NOT NULL, document TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (arn, version));
 INSERT INTO policy_versions SELECT arn, 1, document, CAST(strftime('%s', json_extract(data, '$.CreateDate')) AS INTEGER) FROM policies;
 ALTER TABLE policies ADD COLUMN last_version INTEGER NOT NULL DEFAULT 1;
+`, `
+CREATE TABLE groups (account TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, data TEXT NOT NULL, PRIMARY KEY (account, name));
+CREATE TABLE group_members (account TEXT NOT NULL, group_name TEXT NOT NULL COLLATE NOCASE, user_name TEXT NOT NULL COLLATE NOCASE,
+	PRIMARY KEY (account, group_name, user_name));
+CREATE INDEX group_members_user ON group_members (account, user_name);
 `}
 
 //go:embed conformance.json
@@ -344,15 +351,17 @@ func (s *Service) UpdateAssumeRolePolicy(ctx context.Context, in *gen.UpdateAssu
 	return &gen.Unit{}, nil
 }
 
-// inUse counts what's still attached to a role or user. As on AWS, it must be removed first.
+// inUse counts what's still attached to a role, user or group: policies, and a user's access
+// keys and group memberships or a group's members. As on AWS, they must be removed first.
 func (s *Service) inUse(ctx context.Context, kind, name string) (int, error) {
 	var n int
-	acct := account(ctx)
 	err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM attachments WHERE account = ? AND kind = ? AND principal = ?) +
-		(SELECT COUNT(*) FROM inline_policies WHERE account = ? AND kind = ? AND principal = ?) +
-		(SELECT COUNT(*) FROM access_keys WHERE account = ? AND user_name = ? AND ? = 'user')`,
-		acct, kind, name, acct, kind, name, acct, name, kind).Scan(&n)
+		(SELECT COUNT(*) FROM attachments WHERE account = ?1 AND kind = ?2 AND principal = ?3) +
+		(SELECT COUNT(*) FROM inline_policies WHERE account = ?1 AND kind = ?2 AND principal = ?3) +
+		(SELECT COUNT(*) FROM access_keys WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
+		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
+		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND group_name = ?3 AND ?2 = 'group')`,
+		account(ctx), kind, name).Scan(&n)
 	return n, err
 }
 
@@ -363,7 +372,7 @@ func (s *Service) deleteEntity(ctx context.Context, kind, table, name string) er
 		return err
 	}
 	if n > 0 {
-		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies and access keys first.")
+		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies, access keys, group memberships and members first.")
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE account = ? AND name = ?`, account(ctx), name)
 	return err

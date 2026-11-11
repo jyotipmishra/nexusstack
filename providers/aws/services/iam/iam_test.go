@@ -530,7 +530,7 @@ func TestServeHTTPAnswersInXML(t *testing.T) {
 func TestDescriptorHealthStopAndStart(t *testing.T) {
 	e := newEnv(t)
 	d := e.s.Descriptor()
-	if d.Name != "iam" || d.Operations["CreateRole"] != kernel.LevelPartial || d.Operations["CreateGroup"] != kernel.LevelNone || len(d.Operations) != 180 {
+	if d.Name != "iam" || d.Operations["CreateRole"] != kernel.LevelPartial || d.Operations["AcceptDelegationRequest"] != kernel.LevelNone || len(d.Operations) != 180 {
 		t.Fatalf("%s %d", d.Name, len(d.Operations))
 	}
 	if err := e.s.Health(context.Background()); err != nil {
@@ -539,7 +539,7 @@ func TestDescriptorHealthStopAndStart(t *testing.T) {
 	if err := e.s.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.s.CreateGroup(e.ctx, &gen.CreateGroupRequest{GroupName: "g"})
+	_, err := e.s.AcceptDelegationRequest(e.ctx, &gen.AcceptDelegationRequestRequest{})
 	var ae *awserr.Error
 	if !errors.As(err, &ae) || ae.Status != http.StatusNotImplemented {
 		t.Fatalf("err = %v", err)

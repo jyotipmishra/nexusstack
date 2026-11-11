@@ -251,7 +251,7 @@ func (s *Service) ListPolicyVersions(ctx context.Context, in *gen.ListPolicyVers
 type policyEntity struct {
 	Kind string
 	Data struct {
-		RoleId, RoleName, UserId, UserName, Path string
+		RoleId, RoleName, UserId, UserName, GroupId, GroupName, Path string
 	}
 }
 
@@ -260,7 +260,7 @@ var (
 	usageFilters  = []string{"", "PermissionsPolicy", "PermissionsBoundary"}
 )
 
-// ListEntitiesForPolicy lists the roles and users a policy is attached to or bounds,
+// ListEntitiesForPolicy lists the groups, roles and users a policy is attached to or bounds,
 // filtered by kind, path and use, a page at a time.
 func (s *Service) ListEntitiesForPolicy(ctx context.Context, in *gen.ListEntitiesForPolicyRequest) (*gen.ListEntitiesForPolicyResponse, error) {
 	if !slices.Contains(entityFilters, in.EntityFilter) || !slices.Contains(usageFilters, in.PolicyUsageFilter) {
@@ -294,6 +294,9 @@ func (s *Service) ListEntitiesForPolicy(ctx context.Context, in *gen.ListEntitie
 		SELECT 'user' AS kind, data, name FROM users e WHERE account = ?1 AND (?3 = '' OR ?3 = 'user') AND (
 			(?4 IN ('', 'PermissionsPolicy') AND EXISTS (SELECT 1 FROM attachments a WHERE a.account = ?1 AND a.kind = 'user' AND a.principal = e.name AND a.policy_arn = ?2))
 			OR (?4 IN ('', 'PermissionsBoundary') AND json_extract(data, '$.PermissionsBoundary.PermissionsBoundaryArn') = ?2))
+		UNION ALL
+		SELECT 'group' AS kind, data, name FROM groups e WHERE account = ?1 AND (?3 = '' OR ?3 = 'group') AND ?4 IN ('', 'PermissionsPolicy')
+			AND EXISTS (SELECT 1 FROM attachments a WHERE a.account = ?1 AND a.kind = 'group' AND a.principal = e.name AND a.policy_arn = ?2)
 		ORDER BY kind, name)`, account(ctx), in.PolicyArn, kind, in.PolicyUsageFilter).Scan(&raw)
 	if err != nil {
 		return nil, err
@@ -307,9 +310,12 @@ func (s *Service) ListEntitiesForPolicy(ctx context.Context, in *gen.ListEntitie
 	}
 	out := &gen.ListEntitiesForPolicyResponse{Marker: marker, IsTruncated: truncated}
 	for _, e := range items {
-		if e.Kind == kindRole {
+		switch e.Kind {
+		case kindRole:
 			out.PolicyRoles = append(out.PolicyRoles, gen.PolicyRole{RoleId: e.Data.RoleId, RoleName: e.Data.RoleName})
-		} else {
+		case kindGroup:
+			out.PolicyGroups = append(out.PolicyGroups, gen.PolicyGroup{GroupId: e.Data.GroupId, GroupName: e.Data.GroupName})
+		default:
 			out.PolicyUsers = append(out.PolicyUsers, gen.PolicyUser{UserId: e.Data.UserId, UserName: e.Data.UserName})
 		}
 	}

@@ -202,7 +202,7 @@
     },
     "DeleteUser": {
       "level": "partial",
-      "gaps": "Login profiles, MFA devices, certificates and group membership aren't checked, because they aren't supported.",
+      "gaps": "As on AWS, a user with policies, access keys or group memberships can't be deleted.",
       "sdkTests": [
         "TestSDKIAMUsersAndKeys"
       ],
@@ -342,7 +342,7 @@
     },
     "ListEntitiesForPolicy": {
       "level": "partial",
-      "gaps": "Groups come with group support.",
+      "gaps": "Not yet compared with real AWS.",
       "sdkTests": [
         "TestSDKIAMUpdatesTagsBoundariesAndVersions"
       ],
@@ -538,6 +538,156 @@
       ],
       "errorTests": [
         "TestUpdateUser"
+      ]
+    },
+    "CreateGroup": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "GetGroup": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "ListGroups": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "UpdateGroup": {
+      "level": "partial",
+      "gaps": "The group's members and policies follow it to its new name.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "DeleteGroup": {
+      "level": "partial",
+      "gaps": "As on AWS, a group with members or policies can't be deleted.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "AddUserToGroup": {
+      "level": "partial",
+      "gaps": "A user can belong to 10 groups, as on AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "RemoveUserFromGroup": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "ListGroupsForUser": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "AttachGroupPolicy": {
+      "level": "partial",
+      "gaps": "AWS managed policies are accepted by ARN without checking that they exist.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "DetachGroupPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "ListAttachedGroupPolicies": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "PutGroupPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "GetGroupPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "ListGroupPolicies": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
+      ]
+    },
+    "DeleteGroupPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMGroups"
+      ],
+      "errorTests": [
+        "TestGroupErrors"
       ]
     }
   }

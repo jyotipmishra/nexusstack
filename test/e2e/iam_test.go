@@ -329,3 +329,114 @@ func TestSDKIAMUpdatesTagsBoundariesAndVersions(t *testing.T) {
 		t.Fatalf("err = %v, want DeleteConflict", err)
 	}
 }
+
+func TestSDKIAMGroups(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := iamClient(nx.Endpoint), context.Background()
+	const doc = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:ListBucket","Resource":"*"}]}`
+	g := aws.String("analysts")
+	created, err := c.CreateGroup(ctx, &iam.CreateGroupInput{GroupName: g, Path: aws.String("/data/")})
+	if err != nil || aws.ToString(created.Group.Arn) != "arn:aws:iam::000000000000:group/data/analysts" {
+		t.Fatalf("%+v %v", created, err)
+	}
+	if _, err := c.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String("ana")}); err != nil {
+		t.Fatal(err)
+	}
+	steps := []func() error{
+		func() error {
+			_, err := c.AddUserToGroup(ctx, &iam.AddUserToGroupInput{GroupName: g, UserName: aws.String("ana")})
+			return err
+		},
+		func() error {
+			out, err := c.GetGroup(ctx, &iam.GetGroupInput{GroupName: g})
+			if err == nil && (len(out.Users) != 1 || aws.ToString(out.Users[0].UserName) != "ana") {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListGroupsForUser(ctx, &iam.ListGroupsForUserInput{UserName: aws.String("ana")})
+			if err == nil && len(out.Groups) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.AttachGroupPolicy(ctx, &iam.AttachGroupPolicyInput{GroupName: g, PolicyArn: aws.String("arn:aws:iam::aws:policy/ReadOnlyAccess")})
+			return err
+		},
+		func() error {
+			out, err := c.ListAttachedGroupPolicies(ctx, &iam.ListAttachedGroupPoliciesInput{GroupName: g})
+			if err == nil && len(out.AttachedPolicies) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.PutGroupPolicy(ctx, &iam.PutGroupPolicyInput{GroupName: g, PolicyName: aws.String("list"), PolicyDocument: aws.String(doc)})
+			return err
+		},
+		func() error {
+			out, err := c.GetGroupPolicy(ctx, &iam.GetGroupPolicyInput{GroupName: g, PolicyName: aws.String("list")})
+			if err == nil {
+				if got, _ := url.QueryUnescape(aws.ToString(out.PolicyDocument)); got != doc {
+					t.Errorf("%q", got)
+				}
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListGroupPolicies(ctx, &iam.ListGroupPoliciesInput{GroupName: g})
+			if err == nil && len(out.PolicyNames) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UpdateGroup(ctx, &iam.UpdateGroupInput{GroupName: g, NewGroupName: aws.String("data-team")})
+			return err
+		},
+		func() error {
+			out, err := c.ListGroups(ctx, &iam.ListGroupsInput{PathPrefix: aws.String("/data/")})
+			if err == nil && (len(out.Groups) != 1 || aws.ToString(out.Groups[0].GroupName) != "data-team") {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	// A group with members and policies can't be deleted until they're removed.
+	team := aws.String("data-team")
+	_, err = c.DeleteGroup(ctx, &iam.DeleteGroupInput{GroupName: team})
+	var conflict *iamtypes.DeleteConflictException
+	if !errors.As(err, &conflict) {
+		t.Fatalf("err = %v, want DeleteConflict", err)
+	}
+	cleanup := []func() error{
+		func() error {
+			_, err := c.RemoveUserFromGroup(ctx, &iam.RemoveUserFromGroupInput{GroupName: team, UserName: aws.String("ana")})
+			return err
+		},
+		func() error {
+			_, err := c.DetachGroupPolicy(ctx, &iam.DetachGroupPolicyInput{GroupName: team, PolicyArn: aws.String("arn:aws:iam::aws:policy/ReadOnlyAccess")})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteGroupPolicy(ctx, &iam.DeleteGroupPolicyInput{GroupName: team, PolicyName: aws.String("list")})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteGroup(ctx, &iam.DeleteGroupInput{GroupName: team})
+			return err
+		},
+	}
+	for i, step := range cleanup {
+		if err := step(); err != nil {
+			t.Fatalf("cleanup %d: %v", i, err)
+		}
+	}
+}

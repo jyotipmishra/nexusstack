@@ -13,12 +13,14 @@ import (
 // Inline policies are embedded in one role, user or group. They're kept by the kind and
 // name of what they belong to.
 
-// exists checks that a role or user exists.
+// exists checks that a role, user or group exists.
 func (s *Service) exists(ctx context.Context, kind, name string) error {
 	var err error
 	switch kind {
 	case kindRole:
 		_, err = s.role(ctx, name)
+	case kindGroup:
+		_, err = s.group(ctx, name)
 	default:
 		_, err = s.user(ctx, name)
 	}
