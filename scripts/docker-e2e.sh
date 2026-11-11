@@ -100,6 +100,18 @@ check "create-service-linked-role" aws iam create-service-linked-role --aws-serv
 expect "service role name" '.Role.RoleName == "AWSServiceRoleForElasticBeanstalk"'
 refuse "service-linked role is protected" UnmodifiableEntity aws iam delete-role --role-name AWSServiceRoleForElasticBeanstalk
 check "delete-service-linked-role" aws iam delete-service-linked-role --role-name AWSServiceRoleForElasticBeanstalk
+check "create-open-id-connect-provider" aws iam create-open-id-connect-provider --url https://token.actions.githubusercontent.com --client-id-list sts.amazonaws.com
+expect "provider arn" '.OpenIDConnectProviderArn == "arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com"'
+check "get-open-id-connect-provider" aws iam get-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com
+expect "provider url" '.Url == "token.actions.githubusercontent.com" and .ClientIDList == ["sts.amazonaws.com"]'
+refuse "provider URL must be HTTPS" InvalidInput aws iam create-open-id-connect-provider --url http://insecure.example.com
+check "delete-open-id-connect-provider" aws iam delete-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com
+printf '<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com" validUntil="2030-01-01T00:00:00Z"><md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:Extensions>%s</md:Extensions></md:IDPSSODescriptor></md:EntityDescriptor>' \
+	"$(printf 'MIIC%.0s' $(seq 1 250))" >"$work/saml.xml"
+check "create-saml-provider" aws iam create-saml-provider --name Okta --saml-metadata-document "file://$work/saml.xml"
+check "get-saml-provider" aws iam get-saml-provider --saml-provider-arn arn:aws:iam::000000000000:saml-provider/Okta
+expect "metadata expiry" '.ValidUntil | startswith("2030-01-01")'
+check "delete-saml-provider" aws iam delete-saml-provider --saml-provider-arn arn:aws:iam::000000000000:saml-provider/Okta
 check "create-user" aws iam create-user --user-name ana
 check "put-user-policy" aws iam put-user-policy --user-name ana --policy-name read --policy-document \
 	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'

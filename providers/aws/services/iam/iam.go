@@ -80,6 +80,8 @@ CREATE TABLE instance_profiles (account TEXT NOT NULL, name TEXT NOT NULL COLLAT
 CREATE TABLE profile_roles (account TEXT NOT NULL, profile TEXT NOT NULL COLLATE NOCASE, role TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (account, profile, role));
 CREATE INDEX profile_roles_role ON profile_roles (account, role);
 CREATE TABLE deletion_tasks (id TEXT PRIMARY KEY, account TEXT NOT NULL, status TEXT NOT NULL);
+`, `
+CREATE TABLE identity_providers (account TEXT NOT NULL, kind TEXT NOT NULL, arn TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account, arn));
 `}
 
 //go:embed conformance.json

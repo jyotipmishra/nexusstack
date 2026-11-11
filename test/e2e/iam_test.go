@@ -530,3 +530,113 @@ func TestSDKIAMInstanceProfilesAndServiceLinkedRoles(t *testing.T) {
 		t.Fatalf("%+v %v", status, err)
 	}
 }
+
+func TestSDKIAMIdentityProviders(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := iamClient(nx.Endpoint), context.Background()
+	oidc, err := c.CreateOpenIDConnectProvider(ctx, &iam.CreateOpenIDConnectProviderInput{Url: aws.String("https://token.actions.githubusercontent.com"),
+		ClientIDList: []string{"sts.amazonaws.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	arn := oidc.OpenIDConnectProviderArn
+	metadata := `<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.example.com" validUntil="2030-01-01T00:00:00Z">` +
+		`<md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol"><md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">` +
+		`<ds:X509Data><ds:X509Certificate>` + strings.Repeat("MIIC", 250) + `</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor></md:IDPSSODescriptor></md:EntityDescriptor>`
+	saml, err := c.CreateSAMLProvider(ctx, &iam.CreateSAMLProviderInput{Name: aws.String("Okta"), SAMLMetadataDocument: aws.String(metadata)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sarn := saml.SAMLProviderArn
+	tags := []iamtypes.Tag{{Key: aws.String("env"), Value: aws.String("prod")}}
+	steps := []func() error{
+		func() error {
+			out, err := c.GetOpenIDConnectProvider(ctx, &iam.GetOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn})
+			if err == nil && aws.ToString(out.Url) != "token.actions.githubusercontent.com" {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListOpenIDConnectProviders(ctx, &iam.ListOpenIDConnectProvidersInput{})
+			if err == nil && len(out.OpenIDConnectProviderList) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.AddClientIDToOpenIDConnectProvider(ctx, &iam.AddClientIDToOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn, ClientID: aws.String("app")})
+			return err
+		},
+		func() error {
+			_, err := c.RemoveClientIDFromOpenIDConnectProvider(ctx, &iam.RemoveClientIDFromOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn, ClientID: aws.String("app")})
+			return err
+		},
+		func() error {
+			_, err := c.UpdateOpenIDConnectProviderThumbprint(ctx, &iam.UpdateOpenIDConnectProviderThumbprintInput{OpenIDConnectProviderArn: arn,
+				ThumbprintList: []string{"6938fd4d98bab03faadb97b34396831e3780aea1"}})
+			return err
+		},
+		func() error {
+			_, err := c.TagOpenIDConnectProvider(ctx, &iam.TagOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn, Tags: tags})
+			return err
+		},
+		func() error {
+			out, err := c.ListOpenIDConnectProviderTags(ctx, &iam.ListOpenIDConnectProviderTagsInput{OpenIDConnectProviderArn: arn})
+			if err == nil && len(out.Tags) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UntagOpenIDConnectProvider(ctx, &iam.UntagOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn, TagKeys: []string{"env"}})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteOpenIDConnectProvider(ctx, &iam.DeleteOpenIDConnectProviderInput{OpenIDConnectProviderArn: arn})
+			return err
+		},
+		func() error {
+			out, err := c.GetSAMLProvider(ctx, &iam.GetSAMLProviderInput{SAMLProviderArn: sarn})
+			if err == nil && (out.ValidUntil == nil || out.ValidUntil.Year() != 2030) {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListSAMLProviders(ctx, &iam.ListSAMLProvidersInput{})
+			if err == nil && len(out.SAMLProviderList) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UpdateSAMLProvider(ctx, &iam.UpdateSAMLProviderInput{SAMLProviderArn: sarn, AssertionEncryptionMode: iamtypes.AssertionEncryptionModeTypeAllowed})
+			return err
+		},
+		func() error {
+			_, err := c.TagSAMLProvider(ctx, &iam.TagSAMLProviderInput{SAMLProviderArn: sarn, Tags: tags})
+			return err
+		},
+		func() error {
+			out, err := c.ListSAMLProviderTags(ctx, &iam.ListSAMLProviderTagsInput{SAMLProviderArn: sarn})
+			if err == nil && len(out.Tags) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UntagSAMLProvider(ctx, &iam.UntagSAMLProviderInput{SAMLProviderArn: sarn, TagKeys: []string{"env"}})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteSAMLProvider(ctx, &iam.DeleteSAMLProviderInput{SAMLProviderArn: sarn})
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+}

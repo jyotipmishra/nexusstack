@@ -819,6 +819,186 @@
       "errorTests": [
         "TestServiceLinkedRoles"
       ]
+    },
+    "CreateOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "The URL must use HTTPS. Thumbprints are optional, as AWS now trusts the provider's certificate authority, and aren't checked against the provider.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "GetOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "ListOpenIDConnectProviders": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestProviderDatabaseFailures"
+      ]
+    },
+    "AddClientIDToOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "RemoveClientIDFromOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "UpdateOpenIDConnectProviderThumbprint": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "DeleteOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "TagOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "UntagOpenIDConnectProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "ListOpenIDConnectProviderTags": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestOpenIDConnectProviderErrors"
+      ]
+    },
+    "CreateSAMLProvider": {
+      "level": "partial",
+      "gaps": "The metadata must be XML with an EntityDescriptor, whose validUntil becomes the provider's. Private keys are checked to be PEM and listed by ID, but not kept, because assertions aren't decrypted.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "GetSAMLProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "ListSAMLProviders": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestProviderDatabaseFailures"
+      ]
+    },
+    "UpdateSAMLProvider": {
+      "level": "partial",
+      "gaps": "Private keys are checked and listed by ID, but not kept.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "DeleteSAMLProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "TagSAMLProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "UntagSAMLProvider": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
+    },
+    "ListSAMLProviderTags": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMIdentityProviders"
+      ],
+      "errorTests": [
+        "TestSAMLProviderErrors"
+      ]
     }
   }
 }
