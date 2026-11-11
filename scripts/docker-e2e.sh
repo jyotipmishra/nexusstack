@@ -90,6 +90,16 @@ check "put-role-permissions-boundary" aws iam put-role-permissions-boundary --ro
 check "list-entities-for-policy" aws iam list-entities-for-policy --policy-arn "$boundary"
 expect "bounded role" '.PolicyRoles[0].RoleName == "app"'
 refuse "boundary in use can't be deleted" DeleteConflict aws iam delete-policy --policy-arn "$boundary"
+check "create-instance-profile" aws iam create-instance-profile --instance-profile-name app-servers
+check "add-role-to-instance-profile" aws iam add-role-to-instance-profile --instance-profile-name app-servers --role-name app
+check "get-instance-profile" aws iam get-instance-profile --instance-profile-name app-servers
+expect "profile role" '.InstanceProfile.Roles[0].RoleName == "app"'
+check "remove-role-from-instance-profile" aws iam remove-role-from-instance-profile --instance-profile-name app-servers --role-name app
+check "delete-instance-profile" aws iam delete-instance-profile --instance-profile-name app-servers
+check "create-service-linked-role" aws iam create-service-linked-role --aws-service-name elasticbeanstalk.amazonaws.com
+expect "service role name" '.Role.RoleName == "AWSServiceRoleForElasticBeanstalk"'
+refuse "service-linked role is protected" UnmodifiableEntity aws iam delete-role --role-name AWSServiceRoleForElasticBeanstalk
+check "delete-service-linked-role" aws iam delete-service-linked-role --role-name AWSServiceRoleForElasticBeanstalk
 check "create-user" aws iam create-user --user-name ana
 check "put-user-policy" aws iam put-user-policy --user-name ana --policy-name read --policy-document \
 	'{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:GetObject","Resource":"*"}]}'

@@ -47,6 +47,7 @@ const (
 	rolePrefix        = "AROA"
 	userPrefix        = "AIDA"
 	groupPrefix       = "AGPA"
+	profilePrefix     = "AIPA"
 	policyPrefix      = "ANPA"
 	accessKeyIDLength = 16
 )
@@ -74,6 +75,11 @@ CREATE TABLE groups (account TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, d
 CREATE TABLE group_members (account TEXT NOT NULL, group_name TEXT NOT NULL COLLATE NOCASE, user_name TEXT NOT NULL COLLATE NOCASE,
 	PRIMARY KEY (account, group_name, user_name));
 CREATE INDEX group_members_user ON group_members (account, user_name);
+`, `
+CREATE TABLE instance_profiles (account TEXT NOT NULL, name TEXT NOT NULL COLLATE NOCASE, data TEXT NOT NULL, PRIMARY KEY (account, name));
+CREATE TABLE profile_roles (account TEXT NOT NULL, profile TEXT NOT NULL COLLATE NOCASE, role TEXT NOT NULL COLLATE NOCASE, PRIMARY KEY (account, profile, role));
+CREATE INDEX profile_roles_role ON profile_roles (account, role);
+CREATE TABLE deletion_tasks (id TEXT PRIMARY KEY, account TEXT NOT NULL, status TEXT NOT NULL);
 `}
 
 //go:embed conformance.json
@@ -351,8 +357,8 @@ func (s *Service) UpdateAssumeRolePolicy(ctx context.Context, in *gen.UpdateAssu
 	return &gen.Unit{}, nil
 }
 
-// inUse counts what's still attached to a role, user or group: policies, and a user's access
-// keys and group memberships or a group's members. As on AWS, they must be removed first.
+// inUse counts what's still attached to a role, user or group: policies, a user's access keys
+// and group memberships, a group's members, and the instance profiles a role is in. As on AWS, they must be removed first.
 func (s *Service) inUse(ctx context.Context, kind, name string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT
@@ -360,7 +366,8 @@ func (s *Service) inUse(ctx context.Context, kind, name string) (int, error) {
 		(SELECT COUNT(*) FROM inline_policies WHERE account = ?1 AND kind = ?2 AND principal = ?3) +
 		(SELECT COUNT(*) FROM access_keys WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
 		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
-		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND group_name = ?3 AND ?2 = 'group')`,
+		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND group_name = ?3 AND ?2 = 'group') +
+		(SELECT COUNT(*) FROM profile_roles WHERE account = ?1 AND role = ?3 AND ?2 = 'role')`,
 		account(ctx), kind, name).Scan(&n)
 	return n, err
 }
@@ -372,16 +379,21 @@ func (s *Service) deleteEntity(ctx context.Context, kind, table, name string) er
 		return err
 	}
 	if n > 0 {
-		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies, access keys, group memberships and members first.")
+		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies, access keys, group memberships, members and instance profiles first.")
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE account = ? AND name = ?`, account(ctx), name)
 	return err
 }
 
-// DeleteRole deletes a role with nothing attached.
+// DeleteRole deletes a role with nothing attached. A service-linked role is deleted with
+// DeleteServiceLinkedRole instead, as on AWS.
 func (s *Service) DeleteRole(ctx context.Context, in *gen.DeleteRoleRequest) (*gen.Unit, error) {
-	if _, err := s.role(ctx, in.RoleName); err != nil {
+	r, err := s.role(ctx, in.RoleName)
+	if err != nil {
 		return nil, err
+	}
+	if isServiceLinked(r) {
+		return nil, gen.NewUnmodifiableEntityExceptionError("Cannot perform the operation on the protected role '" + r.RoleName + "' - this role is only modifiable by AWS")
 	}
 	if err := s.deleteEntity(ctx, kindRole, "roles", in.RoleName); err != nil {
 		return nil, err

@@ -2,7 +2,7 @@
   "operations": {
     "CreateRole": {
       "level": "partial",
-      "gaps": "The permissions boundary must exist. Boundaries and tags are kept but not enforced. Instance profiles aren't supported.",
+      "gaps": "The permissions boundary must exist. Boundaries and tags are kept but not enforced.",
       "sdkTests": [
         "TestSDKIAMRolesAndPolicies"
       ],
@@ -42,7 +42,7 @@
     },
     "DeleteRole": {
       "level": "partial",
-      "gaps": "Instance profiles aren't checked, because they aren't supported.",
+      "gaps": "As on AWS, a role with policies or in an instance profile can't be deleted, and a service-linked role can only be deleted with DeleteServiceLinkedRole.",
       "sdkTests": [
         "TestSDKIAMRolesAndPolicies"
       ],
@@ -688,6 +688,136 @@
       ],
       "errorTests": [
         "TestGroupErrors"
+      ]
+    },
+    "CreateInstanceProfile": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "GetInstanceProfile": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "ListInstanceProfiles": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "ListInstanceProfilesForRole": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "DeleteInstanceProfile": {
+      "level": "partial",
+      "gaps": "As on AWS, a profile with a role in it can't be deleted.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "AddRoleToInstanceProfile": {
+      "level": "partial",
+      "gaps": "A profile holds one role, as on AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "RemoveRoleFromInstanceProfile": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "TagInstanceProfile": {
+      "level": "partial",
+      "gaps": "Tags are stored but don't control access yet, because policies aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "UntagInstanceProfile": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "ListInstanceProfileTags": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestInstanceProfileErrors"
+      ]
+    },
+    "CreateServiceLinkedRole": {
+      "level": "partial",
+      "gaps": "Common services get AWS's role names, and others a name made from the service's. The service's own managed policy isn't attached, because AWS managed policies aren't bundled yet.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestServiceLinkedRoles"
+      ]
+    },
+    "DeleteServiceLinkedRole": {
+      "level": "partial",
+      "gaps": "The role is deleted at once, where AWS deletes it in the background, and it isn't checked for resources still using it.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestServiceLinkedRoles"
+      ]
+    },
+    "GetServiceLinkedRoleDeletionStatus": {
+      "level": "partial",
+      "gaps": "Deletions always succeed, so the status is always SUCCEEDED.",
+      "sdkTests": [
+        "TestSDKIAMInstanceProfilesAndServiceLinkedRoles"
+      ],
+      "errorTests": [
+        "TestServiceLinkedRoles"
       ]
     }
   }

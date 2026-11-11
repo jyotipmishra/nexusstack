@@ -440,3 +440,93 @@ func TestSDKIAMGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestSDKIAMInstanceProfilesAndServiceLinkedRoles(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := iamClient(nx.Endpoint), context.Background()
+	const trust = `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ec2.amazonaws.com"},"Action":"sts:AssumeRole"}]}`
+	p := aws.String("web-servers")
+	if _, err := c.CreateRole(ctx, &iam.CreateRoleInput{RoleName: aws.String("web"), AssumeRolePolicyDocument: aws.String(trust)}); err != nil {
+		t.Fatal(err)
+	}
+	steps := []func() error{
+		func() error {
+			out, err := c.CreateInstanceProfile(ctx, &iam.CreateInstanceProfileInput{InstanceProfileName: p})
+			if err == nil && aws.ToString(out.InstanceProfile.Arn) != "arn:aws:iam::000000000000:instance-profile/web-servers" {
+				t.Errorf("%+v", out.InstanceProfile)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.AddRoleToInstanceProfile(ctx, &iam.AddRoleToInstanceProfileInput{InstanceProfileName: p, RoleName: aws.String("web")})
+			return err
+		},
+		func() error {
+			out, err := c.GetInstanceProfile(ctx, &iam.GetInstanceProfileInput{InstanceProfileName: p})
+			if err == nil && (len(out.InstanceProfile.Roles) != 1 || aws.ToString(out.InstanceProfile.Roles[0].RoleName) != "web") {
+				t.Errorf("%+v", out.InstanceProfile)
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListInstanceProfiles(ctx, &iam.ListInstanceProfilesInput{})
+			if err == nil && len(out.InstanceProfiles) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			out, err := c.ListInstanceProfilesForRole(ctx, &iam.ListInstanceProfilesForRoleInput{RoleName: aws.String("web")})
+			if err == nil && len(out.InstanceProfiles) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.TagInstanceProfile(ctx, &iam.TagInstanceProfileInput{InstanceProfileName: p, Tags: []iamtypes.Tag{{Key: aws.String("tier"), Value: aws.String("web")}}})
+			return err
+		},
+		func() error {
+			out, err := c.ListInstanceProfileTags(ctx, &iam.ListInstanceProfileTagsInput{InstanceProfileName: p})
+			if err == nil && len(out.Tags) != 1 {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UntagInstanceProfile(ctx, &iam.UntagInstanceProfileInput{InstanceProfileName: p, TagKeys: []string{"tier"}})
+			return err
+		},
+		func() error {
+			_, err := c.RemoveRoleFromInstanceProfile(ctx, &iam.RemoveRoleFromInstanceProfileInput{InstanceProfileName: p, RoleName: aws.String("web")})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteInstanceProfile(ctx, &iam.DeleteInstanceProfileInput{InstanceProfileName: p})
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+
+	slr, err := c.CreateServiceLinkedRole(ctx, &iam.CreateServiceLinkedRoleInput{AWSServiceName: aws.String("autoscaling.amazonaws.com")})
+	if err != nil || aws.ToString(slr.Role.RoleName) != "AWSServiceRoleForAutoScaling" {
+		t.Fatalf("%+v %v", slr, err)
+	}
+	_, err = c.DeleteRole(ctx, &iam.DeleteRoleInput{RoleName: slr.Role.RoleName})
+	var protected *iamtypes.UnmodifiableEntityException
+	if !errors.As(err, &protected) {
+		t.Fatalf("err = %v, want UnmodifiableEntity", err)
+	}
+	task, err := c.DeleteServiceLinkedRole(ctx, &iam.DeleteServiceLinkedRoleInput{RoleName: slr.Role.RoleName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := c.GetServiceLinkedRoleDeletionStatus(ctx, &iam.GetServiceLinkedRoleDeletionStatusInput{DeletionTaskId: task.DeletionTaskId})
+	if err != nil || status.Status != iamtypes.DeletionTaskStatusTypeSucceeded {
+		t.Fatalf("%+v %v", status, err)
+	}
+}
