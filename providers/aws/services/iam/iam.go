@@ -82,6 +82,12 @@ CREATE INDEX profile_roles_role ON profile_roles (account, role);
 CREATE TABLE deletion_tasks (id TEXT PRIMARY KEY, account TEXT NOT NULL, status TEXT NOT NULL);
 `, `
 CREATE TABLE identity_providers (account TEXT NOT NULL, kind TEXT NOT NULL, arn TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account, arn));
+`, `
+CREATE TABLE login_profiles (account TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE, hash TEXT NOT NULL, created INTEGER NOT NULL,
+	changed INTEGER NOT NULL, reset_required INTEGER NOT NULL, PRIMARY KEY (account, user_name));
+CREATE TABLE password_history (account TEXT NOT NULL, user_name TEXT NOT NULL COLLATE NOCASE, hash TEXT NOT NULL, changed INTEGER NOT NULL);
+CREATE INDEX password_history_user ON password_history (account, user_name);
+CREATE TABLE account_settings (account TEXT PRIMARY KEY, alias TEXT UNIQUE, password_policy TEXT NOT NULL DEFAULT '');
 `}
 
 //go:embed conformance.json
@@ -359,8 +365,8 @@ func (s *Service) UpdateAssumeRolePolicy(ctx context.Context, in *gen.UpdateAssu
 	return &gen.Unit{}, nil
 }
 
-// inUse counts what's still attached to a role, user or group: policies, a user's access keys
-// and group memberships, a group's members, and the instance profiles a role is in. As on AWS, they must be removed first.
+// inUse counts what's still attached to a role, user or group: policies, a user's access keys,
+// group memberships and login profile, a group's members, and the instance profiles a role is in. As on AWS, they must be removed first.
 func (s *Service) inUse(ctx context.Context, kind, name string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT
@@ -369,7 +375,8 @@ func (s *Service) inUse(ctx context.Context, kind, name string) (int, error) {
 		(SELECT COUNT(*) FROM access_keys WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
 		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user') +
 		(SELECT COUNT(*) FROM group_members WHERE account = ?1 AND group_name = ?3 AND ?2 = 'group') +
-		(SELECT COUNT(*) FROM profile_roles WHERE account = ?1 AND role = ?3 AND ?2 = 'role')`,
+		(SELECT COUNT(*) FROM profile_roles WHERE account = ?1 AND role = ?3 AND ?2 = 'role') +
+		(SELECT COUNT(*) FROM login_profiles WHERE account = ?1 AND user_name = ?3 AND ?2 = 'user')`,
 		account(ctx), kind, name).Scan(&n)
 	return n, err
 }
@@ -381,7 +388,7 @@ func (s *Service) deleteEntity(ctx context.Context, kind, table, name string) er
 		return err
 	}
 	if n > 0 {
-		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies, access keys, group memberships, members and instance profiles first.")
+		return gen.NewDeleteConflictExceptionError("Cannot delete entity, must remove policies, access keys, login profiles, group memberships, members and instance profiles first.")
 	}
 	_, err = s.db.ExecContext(ctx, `DELETE FROM `+table+` WHERE account = ? AND name = ?`, account(ctx), name)
 	return err
@@ -643,12 +650,19 @@ func (s *Service) CreateUser(ctx context.Context, in *gen.CreateUserRequest) (*g
 	return &gen.CreateUserResponse{User: &u}, nil
 }
 
-// GetUser returns a user. With no name, it describes the caller, which is the account root
-// until access keys belong to users.
+// GetUser returns a user. With no name, it describes the caller: the IAM user whose access key
+// signed the request, or otherwise the account root.
 func (s *Service) GetUser(ctx context.Context, in *gen.GetUserRequest) (*gen.GetUserResponse, error) {
 	if in.UserName == "" {
-		acct := account(ctx)
-		return &gen.GetUserResponse{User: &gen.User{UserId: acct, Arn: "arn:aws:iam::" + acct + ":root", Path: defaultPath}}, nil
+		u, err := s.callerUser(ctx)
+		if isCode(err, "InvalidUserType") {
+			acct := account(ctx)
+			return &gen.GetUserResponse{User: &gen.User{UserId: acct, Arn: "arn:aws:iam::" + acct + ":root", Path: defaultPath}}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &gen.GetUserResponse{User: &u}, nil
 	}
 	u, err := s.user(ctx, in.UserName)
 	if err != nil {

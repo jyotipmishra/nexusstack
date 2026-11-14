@@ -153,7 +153,7 @@ func TestSDKIAMUsersAndKeys(t *testing.T) {
 // confusing one.
 func TestUnimplementedOperationFailsClearly(t *testing.T) {
 	nx := nexustest.Start(t)
-	_, err := iamClient(nx.Endpoint).ListAccountAliases(context.Background(), &iam.ListAccountAliasesInput{})
+	_, err := iamClient(nx.Endpoint).AcceptDelegationRequest(context.Background(), &iam.AcceptDelegationRequestInput{DelegationRequestId: aws.String("request")})
 	var api smithy.APIError
 	if !errors.As(err, &api) || api.ErrorCode() != "NotImplemented" || !strings.Contains(api.ErrorMessage(), "isn't implemented in NexusStack") {
 		t.Fatalf("err = %v", err)
@@ -638,5 +638,87 @@ func TestSDKIAMIdentityProviders(t *testing.T) {
 		if err := step(); err != nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
+	}
+}
+
+func TestSDKIAMPasswordsAndAlias(t *testing.T) {
+	nx := nexustest.Start(t)
+	c, ctx := iamClient(nx.Endpoint), context.Background()
+	if _, err := c.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String("ana")}); err != nil {
+		t.Fatal(err)
+	}
+	ana := aws.String("ana")
+	steps := []func() error{
+		func() error {
+			_, err := c.UpdateAccountPasswordPolicy(ctx, &iam.UpdateAccountPasswordPolicyInput{MinimumPasswordLength: aws.Int32(10), RequireNumbers: true,
+				AllowUsersToChangePassword: true})
+			return err
+		},
+		func() error {
+			out, err := c.GetAccountPasswordPolicy(ctx, &iam.GetAccountPasswordPolicyInput{})
+			if err == nil && (aws.ToInt32(out.PasswordPolicy.MinimumPasswordLength) != 10 || !out.PasswordPolicy.RequireNumbers) {
+				t.Errorf("%+v", out.PasswordPolicy)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.CreateLoginProfile(ctx, &iam.CreateLoginProfileInput{UserName: ana, Password: aws.String("first-pass-1"), PasswordResetRequired: true})
+			return err
+		},
+		func() error {
+			out, err := c.GetLoginProfile(ctx, &iam.GetLoginProfileInput{UserName: ana})
+			if err == nil && !out.LoginProfile.PasswordResetRequired {
+				t.Errorf("%+v", out.LoginProfile)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.UpdateLoginProfile(ctx, &iam.UpdateLoginProfileInput{UserName: ana, Password: aws.String("second-pass-2")})
+			return err
+		},
+		// ChangePassword works for the user whose access key signs the request.
+		func() error {
+			key, err := c.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: ana})
+			if err != nil {
+				return err
+			}
+			asAna := iam.New(iam.Options{Region: "us-east-1", BaseEndpoint: aws.String(nx.Endpoint), Retryer: aws.NopRetryer{},
+				Credentials: credentials.NewStaticCredentialsProvider(aws.ToString(key.AccessKey.AccessKeyId), aws.ToString(key.AccessKey.SecretAccessKey), "")})
+			_, err = asAna.ChangePassword(ctx, &iam.ChangePasswordInput{OldPassword: aws.String("second-pass-2"), NewPassword: aws.String("third-pass-3")})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteLoginProfile(ctx, &iam.DeleteLoginProfileInput{UserName: ana})
+			return err
+		},
+		func() error {
+			_, err := c.DeleteAccountPasswordPolicy(ctx, &iam.DeleteAccountPasswordPolicyInput{})
+			return err
+		},
+		func() error {
+			_, err := c.CreateAccountAlias(ctx, &iam.CreateAccountAliasInput{AccountAlias: aws.String("acme-dev")})
+			return err
+		},
+		func() error {
+			out, err := c.ListAccountAliases(ctx, &iam.ListAccountAliasesInput{})
+			if err == nil && (len(out.AccountAliases) != 1 || out.AccountAliases[0] != "acme-dev") {
+				t.Errorf("%+v", out)
+			}
+			return err
+		},
+		func() error {
+			_, err := c.DeleteAccountAlias(ctx, &iam.DeleteAccountAliasInput{AccountAlias: aws.String("acme-dev")})
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+	}
+	_, err := c.CreateLoginProfile(ctx, &iam.CreateLoginProfileInput{UserName: ana, Password: aws.String("weak")})
+	var weak *iamtypes.PasswordPolicyViolationException
+	if !errors.As(err, &weak) {
+		t.Fatalf("err = %v, want PasswordPolicyViolation", err)
 	}
 }

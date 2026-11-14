@@ -99,6 +99,8 @@ func (s *Service) UpdateUser(ctx context.Context, in *gen.UpdateUserRequest) (*g
 			`UPDATE inline_policies SET principal = ? WHERE account = ? AND kind = 'user' AND principal = ?`,
 			`UPDATE access_keys SET user_name = ?1, data = json_set(data, '$.UserName', ?1) WHERE account = ?2 AND user_name = ?3`,
 			`UPDATE group_members SET user_name = ? WHERE account = ? AND user_name = ?`,
+			`UPDATE login_profiles SET user_name = ? WHERE account = ? AND user_name = ?`,
+			`UPDATE password_history SET user_name = ? WHERE account = ? AND user_name = ?`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, u.UserName, acct, in.UserName); err != nil {
 				return err

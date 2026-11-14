@@ -119,6 +119,17 @@ check "update-user" aws iam update-user --user-name ana --new-user-name ana.lope
 check "list-user-policies" aws iam list-user-policies --user-name ana.lopez
 expect "policy followed the rename" '.PolicyNames == ["read"]'
 check "delete-user-policy" aws iam delete-user-policy --user-name ana.lopez --policy-name read
+check "update-account-password-policy" aws iam update-account-password-policy --minimum-password-length 10 --require-numbers
+check "create-login-profile" aws iam create-login-profile --user-name ana.lopez --password 'first-pass-1' --password-reset-required
+refuse "weak password refused" PasswordPolicyViolation aws iam update-login-profile --user-name ana.lopez --password weak
+check "get-login-profile" aws iam get-login-profile --user-name ana.lopez
+expect "reset required" '.LoginProfile.PasswordResetRequired'
+check "delete-login-profile" aws iam delete-login-profile --user-name ana.lopez
+check "delete-account-password-policy" aws iam delete-account-password-policy
+check "create-account-alias" aws iam create-account-alias --account-alias acme-dev
+check "list-account-aliases" aws iam list-account-aliases
+expect "alias" '.AccountAliases == ["acme-dev"]'
+check "delete-account-alias" aws iam delete-account-alias --account-alias acme-dev
 check "create-group" aws iam create-group --group-name analysts
 check "add-user-to-group" aws iam add-user-to-group --group-name analysts --user-name ana.lopez
 check "attach-group-policy" aws iam attach-group-policy --group-name analysts --policy-arn arn:aws:iam::aws:policy/ReadOnlyAccess

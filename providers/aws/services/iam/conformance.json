@@ -182,7 +182,7 @@
     },
     "GetUser": {
       "level": "partial",
-      "gaps": "With no UserName it always reports the account root, because access keys don't authenticate as users yet.",
+      "gaps": "With no UserName, it reports the IAM user whose access key signed the request, found by the key, or else the account root.",
       "sdkTests": [
         "TestSDKIAMUsersAndKeys"
       ],
@@ -202,7 +202,7 @@
     },
     "DeleteUser": {
       "level": "partial",
-      "gaps": "As on AWS, a user with policies, access keys or group memberships can't be deleted.",
+      "gaps": "As on AWS, a user with policies, access keys, a login profile or group memberships can't be deleted.",
       "sdkTests": [
         "TestSDKIAMUsersAndKeys"
       ],
@@ -998,6 +998,116 @@
       ],
       "errorTests": [
         "TestSAMLProviderErrors"
+      ]
+    },
+    "CreateLoginProfile": {
+      "level": "partial",
+      "gaps": "Passwords are checked against the account's policy, or AWS's default. Passwords are kept only as salted PBKDF2 hashes. Console sign-in doesn't exist, so passwords can't be used to sign in, and expiry isn't enforced.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestLoginProfiles"
+      ]
+    },
+    "GetLoginProfile": {
+      "level": "partial",
+      "gaps": "Without a user name, the caller must sign with an IAM user's access key.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestLoginProfiles"
+      ]
+    },
+    "UpdateLoginProfile": {
+      "level": "partial",
+      "gaps": "New passwords are checked against the policy, including reuse prevention. Passwords are kept only as salted PBKDF2 hashes. Console sign-in doesn't exist, so passwords can't be used to sign in, and expiry isn't enforced.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestLoginProfiles"
+      ]
+    },
+    "DeleteLoginProfile": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestLoginProfiles"
+      ]
+    },
+    "ChangePassword": {
+      "level": "partial",
+      "gaps": "The caller is the IAM user whose access key signed the request, found by the key, because signatures aren't checked against IAM keys yet. AllowUsersToChangePassword isn't consulted, because permissions aren't evaluated.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestChangePasswordAndCaller"
+      ]
+    },
+    "UpdateAccountPasswordPolicy": {
+      "level": "partial",
+      "gaps": "Length, character, reuse and age rules are kept. Length, character and reuse rules are enforced on new passwords, but expiry isn't.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountPasswordPolicy"
+      ]
+    },
+    "GetAccountPasswordPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountPasswordPolicy"
+      ]
+    },
+    "DeleteAccountPasswordPolicy": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountPasswordPolicy"
+      ]
+    },
+    "CreateAccountAlias": {
+      "level": "partial",
+      "gaps": "Aliases are unique across the accounts of this NexusStack instance. A new alias replaces the account's old one.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountAliases"
+      ]
+    },
+    "DeleteAccountAlias": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountAliases"
+      ]
+    },
+    "ListAccountAliases": {
+      "level": "partial",
+      "gaps": "Not yet compared with real AWS.",
+      "sdkTests": [
+        "TestSDKIAMPasswordsAndAlias"
+      ],
+      "errorTests": [
+        "TestAccountAliases"
       ]
     }
   }
