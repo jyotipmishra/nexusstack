@@ -100,10 +100,9 @@ func (c *chunkedReader) Read(p []byte) (int, error) {
 	case c.done:
 		return 0, io.EOF
 	}
-	if int64(len(p)) > c.left {
-		p = p[:c.left]
-	}
-	n, err := c.r.Read(p)
+	// Limited to the chunk, a read with nothing left ends the body early rather than returning
+	// no bytes and no error, which would leave the caller waiting.
+	n, err := (&io.LimitedReader{R: c.r, N: c.left}).Read(p)
 	c.left -= int64(n)
 	if errors.Is(err, io.EOF) {
 		c.err = incompleteBody()

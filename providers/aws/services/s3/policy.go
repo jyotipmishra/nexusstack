@@ -77,24 +77,25 @@ func inBucket(resource, bucket string) bool {
 // wildcardMatch matches s against a pattern in which * matches any run of characters and
 // ? any one. It takes time proportional to the lengths multiplied, whatever the pattern.
 func wildcardMatch(pattern, s string) bool {
-	p, i, star, mark := 0, 0, -1, 0
-	for i < len(s) {
-		switch {
-		case p < len(pattern) && (pattern[p] == '?' || pattern[p] == s[i]):
-			p, i = p+1, i+1
-		case p < len(pattern) && pattern[p] == '*':
-			star, mark, p = p, i, p+1
-		case star >= 0:
-			mark++
-			p, i = star+1, mark
-		default:
-			return false
+	// matched[j] reports whether the pattern read so far matches s[:j].
+	matched, next := make([]bool, len(s)+1), make([]bool, len(s)+1)
+	matched[0] = true
+	for i := range len(pattern) {
+		c := pattern[i]
+		if c == '*' {
+			// A star matches s[:j+1] if what came before matched it, or matched s[:j].
+			for j := range len(s) {
+				matched[j+1] = matched[j+1] || matched[j]
+			}
+			continue
 		}
+		next[0] = false
+		for j := range len(s) {
+			next[j+1] = matched[j] && (c == '?' || c == s[j])
+		}
+		matched, next = next, matched
 	}
-	for p < len(pattern) && pattern[p] == '*' {
-		p++
-	}
-	return p == len(pattern)
+	return matched[len(s)]
 }
 
 // restrictingKeys are the condition keys that, set to fixed values, limit a grant to known
