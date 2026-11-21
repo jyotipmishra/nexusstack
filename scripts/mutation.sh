@@ -31,10 +31,17 @@ if [ "${shard#*/}" -gt 1 ]; then
 	exclude=${exclude:+$exclude|}$skip
 fi
 
-output=$(GOFLAGS=-count=1 go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0 unleash \
-	--workers 2 --timeout-coefficient 30 --threshold-efficacy "$threshold" ${exclude:+--exclude-files "$exclude"} "$path" 2>&1)
-status=$?
-printf '%s\n' "$output" | grep -E 'LIVED|TIMED OUT|Killed:|Timed out:|efficacy'
+# Results are printed as each mutant finishes, so a job stopped by its time limit still shows
+# which mutants were slow.
+log=$(mktemp)
+trap 'rm -f "$log" "$log.status"' EXIT
+{
+	GOFLAGS=-count=1 go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0 unleash \
+		--workers 2 --timeout-coefficient 30 --threshold-efficacy "$threshold" ${exclude:+--exclude-files "$exclude"} "$path" 2>&1
+	echo $? >"$log.status"
+} | tee "$log" | grep --line-buffered -E 'LIVED|TIMED OUT|Killed:|Timed out:|efficacy'
+status=$(cat "$log.status")
+output=$(cat "$log")
 [ "$status" -eq 0 ] || { echo "mutation: $path is below $threshold% efficacy"; exit 1; }
 
 killed=$(printf '%s\n' "$output" | sed -n 's/^Killed: \([0-9]*\),.*/\1/p')

@@ -48,8 +48,16 @@ func start(t testing.TB, dir string) *env {
 	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: sched}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := kernel.WithPrincipal(context.Background(), principal("111", "us-east-1"))
+	ctx := kernel.WithPrincipal(callContext(t), principal("111", "us-east-1"))
 	return &env{s: s, clock: fake, sched: sched, ctx: context.WithValue(ctx, baseURLKey{}, "http://localhost:4750")}
+}
+
+// callContext ends after a few seconds of real time, so a receive that never returns fails
+// its test quickly rather than holding up the whole run.
+func callContext(t testing.TB) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func newEnv(t testing.TB) *env {
@@ -1056,7 +1064,7 @@ func TestMessagesFromEvents(t *testing.T) {
 	if err := s.Start(context.Background(), kernel.Kernel{Store: m, Clock: fake, Scheduler: scheduler.New(scheduler.DefaultOptions(fake)), Events: bus}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.WithValue(kernel.WithPrincipal(context.Background(), principal("111", "us-east-1")), baseURLKey{}, "http://localhost:4750")
+	ctx := context.WithValue(kernel.WithPrincipal(callContext(t), principal("111", "us-east-1")), baseURLKey{}, "http://localhost:4750")
 	e := &env{s: s, clock: fake, ctx: ctx}
 	url := e.create(t, "events", nil)
 	if ok, err := s.QueueExists(ctx, "111", "us-east-1", "events"); err != nil || !ok {
